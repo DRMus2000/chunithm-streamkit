@@ -4608,6 +4608,7 @@
             '<div class="cc-sec"><div class="cc-d">只改主显示器；目标刷新率不支持时退到不高于它的最高值。</div></div>' +
           '</div>' +
           '<div class="cc-foot">' +
+            '<button class="sm ghost" data-dd="restorebat">还原 start.bat</button>' +
             '<button class="sm ghost" data-dd="restore">恢复原模式</button>' +
             '<button class="sm ghost" data-dd="now">立即应用</button>' +
             '<button class="sm pri" data-dd="save">保存</button>' +
@@ -4648,6 +4649,20 @@
         var b = e.target.closest ? e.target.closest('[data-dd]') : null;
         if (!b) return;
         var act = b.getAttribute('data-dd');
+        if (act === 'restorebat') {
+          cskConfirm({
+            title: '还原 start.bat',
+            okLabel: '还原',
+            sections: [{ t: '会做什么', html: '用启动器留的 .bak-display 备份覆盖 <code>start.bat</code>（写前会再备份一次现场）。' }]
+          }).then(function (go) {
+            if (!go) return;
+            postJson('/api/display', { action: 'restore-bat' }).then(function (r) {
+              toastMessage(r && r.ok ? '已还原 start.bat' : ('还原失败：' + ((r && r.error) || '未知')));
+              paintDisplaySummary();
+            });
+          });
+          return;
+        }
         // 会真正改显示器/系统状态的两步：先确认（A2 规则：可逆但影响运行的改动要提示）
         if (act === 'restore' || act === 'now') {
           var t3 = curTarget();
@@ -5259,6 +5274,7 @@
         '<div class="cc-body" id="cmBody"></div>' +
         '<div class="cc-foot">' +
           '<button class="sm pri" data-cm="new">新建预设</button>' +
+          '<button class="sm ghost" data-cm="restore">还原上一张卡</button>' +
           '<button class="sm ghost" data-cm="close">关闭</button>' +
         '</div>' +
       '</div>';
@@ -5270,6 +5286,7 @@
       var cm = b.getAttribute('data-cm');
       if (cm === 'close') { wrap.parentNode.removeChild(wrap); return; }
       if (cm === 'new') { openCardEditor(null); return; }
+      if (cm === 'restore') { restoreCardBackup(); return; }
       var kind = b.getAttribute('data-card');
       var id = b.getAttribute('data-id');
       var preset = ((CARD_ST || {}).presets || []).filter(function (p) { return p.id === id; })[0];
@@ -5304,6 +5321,21 @@
             : (p.valid ? (p.has_scores ? '有成绩存档' : '还没有成绩存档') : '卡号无效')) +
         '</div></div>';
     }).join('');
+  }
+
+  function restoreCardBackup() {
+    cskConfirm({
+      title: '还原上一张卡',
+      okLabel: '还原',
+      sections: [{ t: '会做什么', html: '把上一次切卡前留下的备份写回游戏目录的 <code>aime.txt</code>。' +
+        '还原前会再把当前卡号留一份备份，不会丢。' }]
+    }).then(function (go) {
+      if (!go) return;
+      postJson('/api/card/restore', {}).then(function (r) {
+        if (r && r.ok) { toastMessage('已还原：' + (r.masked || '')); loadCardInfo(); }
+        else toastMessage('还原失败：' + ((r && r.error) || '没有备份'));
+      });
+    });
   }
 
   function deleteCardPreset(id) {

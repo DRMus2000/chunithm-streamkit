@@ -1453,6 +1453,7 @@ namespace StreamKit.Launcher
                 case "card/save": CardSaveEndpoint(ctx); return;
                 case "card/delete": CardDeleteEndpoint(ctx); return;
                 case "card/switch": CardSwitchEndpoint(ctx); return;
+            case "card/restore": CardRestoreEndpoint(ctx); return;
                 case "data/migrate": DataMigrateEndpoint(ctx); return;
                 case "plugin/config": PluginConfig(ctx, method); return;
                 case "plugin/profiles": PluginProfiles(ctx, method); return;
@@ -2376,6 +2377,43 @@ namespace StreamKit.Launcher
         /// 切换卡号 = 写游戏目录里的 bin\\DEVICE\\aime.txt。
         /// 规则：游戏没在跑；不确认不动盘；第一次改先留 .bak；改完记 GameDir 日志。
         /// </summary>
+        /// 还原上一张卡：把 data\backups 里最新的 aime.txt 备份写回 bin\DEVICE\aime.txt。
+        private void CardRestoreEndpoint(HttpListenerContext ctx)
+        {
+            if (Paths.GameRunning)
+            {
+                TryJson(ctx, 409, new JsonObject { ["ok"] = false, ["error"] = "游戏正在运行，先关掉游戏再还原" });
+                return;
+            }
+            try
+            {
+                var backups = BackupStore.List(AimePath, ".bak-");
+                if (backups == null || backups.Count == 0)
+                {
+                    TryJson(ctx, 404, new JsonObject { ["ok"] = false, ["error"] = "没有 aime.txt 的备份（至少切过一次卡才有）" });
+                    return;
+                }
+                var src = backups[0].FullName;
+                var card = File.ReadAllText(src).Trim();
+                if (!IsValidCard(card))
+                {
+                    TryJson(ctx, 400, new JsonObject { ["ok"] = false, ["error"] = "备份里的卡号无效：" + MaskCard(card) });
+                    return;
+                }
+                var cur = ReadCurrentCard();
+                Directory.CreateDirectory(System.IO.Path.GetDirectoryName(AimePath));
+                if (File.Exists(AimePath))
+                    BackupStore.Make(AimePath, ".bak-" + DateTime.Now.ToString("yyyyMMdd-HHmmss"));
+                File.WriteAllText(AimePath, card);
+                GameDir.Note(AimePath, "card restore " + MaskCard(cur) + " -> " + MaskCard(card));
+                TryJson(ctx, 200, new JsonObject { ["ok"] = true, ["masked"] = MaskCard(card), ["backup"] = backups[0].Name });
+            }
+            catch (Exception e)
+            {
+                TryJson(ctx, 500, new JsonObject { ["ok"] = false, ["error"] = e.Message });
+            }
+        }
+
         private void CardSwitchEndpoint(HttpListenerContext ctx)
         {
             ReadBody(ctx, body =>
@@ -4781,6 +4819,26 @@ namespace StreamKit.Launcher
                 {
                     bool ok = DisplayModes.Restore(out var msg);
                     TryJson(ctx, 200, new JsonObject { ["ok"] = ok, ["msg"] = msg });
+                    return;
+                }
+                if (act == "restore-bat")
+                {
+                    var bat = StartBatPath();
+                    if (bat == null || !File.Exists(bat))
+                    {
+                        TryJson(ctx, 400, new JsonObject { ["ok"] = false, ["error"] = "没找到 start.bat" });
+                        return;
+                    }
+                    var bak = BackupStore.Existing(bat, ".bak-display");
+                    if (bak == null)
+                    {
+                        TryJson(ctx, 404, new JsonObject { ["ok"] = false, ["error"] = "没有 start.bat 的备份（保存过显示模式才有）" });
+                        return;
+                    }
+                    BackupStore.Make(bat, ".bak-display-" + DateTime.Now.ToString("yyyyMMdd-HHmmss"));
+                    File.Copy(bak, bat, true);
+                    GameDir.Note(bat, "restore from " + System.IO.Path.GetFileName(bak));
+                    TryJson(ctx, 200, new JsonObject { ["ok"] = true, ["backup"] = System.IO.Path.GetFileName(bak) });
                     return;
                 }
                 if (act == "target")
