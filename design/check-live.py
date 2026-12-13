@@ -21,10 +21,9 @@ PAGES = [
     (4, "pg-live",     "直播"),
     (5, "pg-mascot",   "小人"),
     (6, "pg-plugin",   "插件设置"),
-    (7, "pg-profile",  "档案"),
     (1, "pg-settings", "游戏设置"),
 ]
-SCROLL_OK = {"pg-board", "pg-mascot", "pg-profile", "pg-settings"}   # 内容多，允许滚动
+SCROLL_OK = {"pg-board", "pg-mascot", "pg-live", "pg-settings"}   # 内容多，允许滚动
 
 # 版面度量：只读 DOM 计算值，不判红。判据见 design/DESIGN_CONTRACT.md §6
 METRIC_JS = r'''
@@ -131,7 +130,7 @@ def main():
         check(".fname 不写中文描述", json.loads(bad_fname) == [], str(bad_fname))
 
         # 3. 逐页：溢出 + 关键元素 + 截图
-        key_el = {"pg-skin": ".skinprev", "pg-live": "#platTabs", "pg-plugin": "#pg-plugin .prow",
+        key_el = {"pg-skin": ".skinprev", "pg-live": "#platTabs", "pg-plugin": "#pg-plugin .kv",
                   "pg-board": ".phcard", "pg-mascot": ".rail"}
         for idx, pid, label in PAGES:
             ev("(function(){var e=document.querySelector('.rail-item[data-p=\"%d\"]'); if(e) e.click();})()" % idx)

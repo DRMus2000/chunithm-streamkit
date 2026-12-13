@@ -367,10 +367,14 @@ def main():
             len(counted) > 0 and all(isinstance(r.get("entries"), int) for r in counted),
             str([(r.get("name"), r.get("entries")) for r in counted])[:160])
         boot = (st.get("display") or {}).get("boot") or {}
-        okd("settings.display.boot 用真实支持的刷新率",
-            boot.get("ok") is True and isinstance(boot.get("modes"), list) and len(boot.get("modes") or []) > 0
-            and all(isinstance(x, int) for x in boot["modes"]),
-            json.dumps(boot, ensure_ascii=False)[:120])
+        # 两种正确状态：解析到参数 → ok=True 且 modes 非空；start.bat 没写分辨率
+        # （segatools 那套）→ ok=False 且 modes 空。"ok=True 但 0×0、modes 空"是 bug。
+        modes = boot.get("modes")
+        okd("settings.display.boot 要么给出真实刷新率，要么明确说没参数",
+            isinstance(modes, list) and (
+                (boot.get("ok") is True and len(modes) > 0 and all(isinstance(x, int) for x in modes))
+                or (boot.get("ok") is False and len(modes) == 0)),
+            json.dumps(boot, ensure_ascii=False)[:140])
         okd("settings.segatools.sections > 0",
             isinstance((st.get("segatools") or {}).get("sections"), int)
             and (st.get("segatools") or {}).get("sections", 0) > 0,

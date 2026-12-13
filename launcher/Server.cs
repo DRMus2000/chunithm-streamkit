@@ -1894,6 +1894,13 @@ namespace StreamKit.Launcher
                     boot["h"] = bh;
                     boot["hz"] = bhz;
                     foreach (var m in DisplayModes.ModesFor(bw, bh)) bootModes.Add(m);
+                    // start.bat 里没写 -w/-h（segatools 那套分辨率走 ini/客户端配置）时
+                    // 不能报 ok=true —— 否则界面会显示「启动时 0×0 @0Hz」还标成正常
+                    if (bw <= 0 || bh <= 0 || bootModes.Count == 0)
+                    {
+                        boot["ok"] = false;
+                        boot["why"] = "start.bat 里没有分辨率参数（可能由 segatools.ini / 客户端配置决定）";
+                    }
                 }
                 catch { }
             }
@@ -4414,7 +4421,7 @@ namespace StreamKit.Launcher
         }
 
         private static DateTime _lastLaunch = DateTime.MinValue;
-        private static bool _displayAppliedByUs;   // 我们在启动前切过显示模式 → 游戏退出时还原
+
 
         /// <summary>启动入口：优先 bin\start.bat（含 amdaemon/inject/显示模式），退而求其次才是 chusanApp.exe。</summary>
         private static (string file, string dir, string note) LaunchCommand()
@@ -5481,6 +5488,12 @@ namespace StreamKit.Launcher
             catch { return false; }
         }
 
+        // /api/status 每 2 秒一次：manifest（91KB）和 asi（1.1MB）不能每次都重新读/算哈希
+        private static string _pkgCacheKey;
+        private static JsonNode _pkgCache;
+        private static readonly Dictionary<string, (long tick, long size, string sha)> _shaCache =
+            new Dictionary<string, (long, long, string)>(StringComparer.OrdinalIgnoreCase);
+
         /// 读发布包自述（<exe>\manifest.json）；没有就返回 null（开发副本 / 手动解压的旧包）
         private static JsonNode ReadPackageManifest()
         {
@@ -5488,7 +5501,12 @@ namespace StreamKit.Launcher
             {
                 var p = System.IO.Path.Combine(Paths.ExeDir, "manifest.json");
                 if (!File.Exists(p)) return null;
-                return JsonNode.Parse(File.ReadAllText(p));
+                var fi = new FileInfo(p);
+                var key = fi.LastWriteTimeUtc.Ticks + ":" + fi.Length;
+                if (_pkgCache != null && _pkgCacheKey == key) return _pkgCache;
+                _pkgCache = JsonNode.Parse(File.ReadAllText(p));
+                _pkgCacheKey = key;
+                return _pkgCache;
             }
             catch { return null; }
         }
@@ -5497,13 +5515,19 @@ namespace StreamKit.Launcher
         {
             try
             {
+                var fi = new FileInfo(path);
+                var cacheKey = path + "|" + fi.LastWriteTimeUtc.Ticks + "|" + fi.Length;
+                if (_shaCache.TryGetValue(path, out var hit) && hit.tick == fi.LastWriteTimeUtc.Ticks && hit.size == fi.Length)
+                    return hit.sha;
                 using (var sha = System.Security.Cryptography.SHA256.Create())
                 using (var fs = File.OpenRead(path))
                 {
                     var h = sha.ComputeHash(fs);
                     var sb = new System.Text.StringBuilder(h.Length * 2);
                     foreach (var b in h) sb.Append(b.ToString("x2"));
-                    return sb.ToString();
+                    var hex = sb.ToString();
+                    _shaCache[path] = (fi.LastWriteTimeUtc.Ticks, fi.Length, hex);
+                    return hex;
                 }
             }
             catch { return null; }
