@@ -266,10 +266,29 @@
       var vP = document.getElementById('verPlugin');
       var vE = document.getElementById('verExpected');
       if (vP) vP.textContent = d.plugin_version || (d.plugin_up ? '—' : '未运行');
-      if (vE) vE.textContent = d.plugin_expected || '未随包';
+      if (vE) {
+        // 发布包自述：0.3.3 · 12-14 02:43 · 3f8078b · 与包一致 ✓
+        var txt = d.plugin_expected || '未随包';
+        if (d.pkg_built_at) {
+          var dt = new Date(d.pkg_built_at);
+          if (!isNaN(dt.getTime())) {
+            var mm = ('0' + (dt.getMonth() + 1)).slice(-2);
+            var dd = ('0' + dt.getDate()).slice(-2);
+            var hh = ('0' + dt.getHours()).slice(-2);
+            var mi = ('0' + dt.getMinutes()).slice(-2);
+            txt += ' · ' + mm + '-' + dd + ' ' + hh + ':' + mi;
+          }
+        }
+        if (d.pkg_commit) txt += ' · ' + String(d.pkg_commit).slice(0, 7);
+        if (d.asi_matches_package === true) txt += ' · 与包一致 ✓';
+        else if (d.asi_matches_package === false) txt += ' · 磁盘上的 asi 与包不一致';
+        vE.textContent = txt;
+        vE.classList.toggle('bad', d.asi_matches_package === false);
+      }
       var bad = document.getElementById('verBad');
       if (bad) {
-        bad.hidden = !d.version_mismatch;
+        // 版本号不一致，或者磁盘上的 asi 跟包里那份不是同一个 → 都值得点一下重装
+        bad.hidden = !(d.version_mismatch || d.asi_matches_package === false);
         if (d.version_mismatch && !bad.dataset.csk) {
           bad.dataset.csk = '1';
           bad.onclick = function () {

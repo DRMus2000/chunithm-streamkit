@@ -1709,6 +1709,26 @@ namespace StreamKit.Launcher
             var pe = PluginExpectedVersion();
             obj["plugin_version"] = pv;
             obj["plugin_expected"] = pe;
+
+            // 发布包自述（pack.cmd 生成的 manifest.json）：版本 / 构建提交 / 构建时间，
+            // 以及「磁盘上那份 asi 是不是包里的这份」——多启动器互相覆盖、手动换 asi
+            // 都能一眼看出来，不用再靠猜。
+            var pkg = ReadPackageManifest();
+            obj["pkg_version"] = pkg?["version"]?.ToString();
+            obj["pkg_commit"] = pkg?["commit"]?.ToString();
+            obj["pkg_built_at"] = pkg?["builtAtUtc"]?.ToString();
+            try
+            {
+                var instAsi = System.IO.Path.Combine(Paths.GameBin ?? "", "chunithm_streamkit.asi");
+                var pkgAsi = System.IO.Path.Combine(Paths.ExeDir, "plugin", "chunithm_streamkit.asi");
+                var a = File.Exists(instAsi) ? Sha256Hex(instAsi) : null;
+                var b = File.Exists(pkgAsi) ? Sha256Hex(pkgAsi) : null;
+                obj["asi_sha"] = a;
+                obj["pkg_asi_sha"] = b;
+                obj["asi_matches_package"] = (a != null && b != null)
+                    ? string.Equals(a, b, StringComparison.OrdinalIgnoreCase) : (bool?)null;
+            }
+            catch { }
             obj["version_mismatch"] = !string.IsNullOrEmpty(pv) && !string.IsNullOrEmpty(pe)
                 && !string.Equals(pv.Trim(), pe.Trim(), StringComparison.OrdinalIgnoreCase);
 
@@ -5459,6 +5479,34 @@ namespace StreamKit.Launcher
                 return !string.IsNullOrEmpty(mine) && !string.Equals(mine, actual, StringComparison.OrdinalIgnoreCase);
             }
             catch { return false; }
+        }
+
+        /// 读发布包自述（<exe>\manifest.json）；没有就返回 null（开发副本 / 手动解压的旧包）
+        private static JsonNode ReadPackageManifest()
+        {
+            try
+            {
+                var p = System.IO.Path.Combine(Paths.ExeDir, "manifest.json");
+                if (!File.Exists(p)) return null;
+                return JsonNode.Parse(File.ReadAllText(p));
+            }
+            catch { return null; }
+        }
+
+        private static string Sha256Hex(string path)
+        {
+            try
+            {
+                using (var sha = System.Security.Cryptography.SHA256.Create())
+                using (var fs = File.OpenRead(path))
+                {
+                    var h = sha.ComputeHash(fs);
+                    var sb = new System.Text.StringBuilder(h.Length * 2);
+                    foreach (var b in h) sb.Append(b.ToString("x2"));
+                    return sb.ToString();
+                }
+            }
+            catch { return null; }
         }
 
         private static string Sha12(string path)

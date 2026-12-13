@@ -87,6 +87,13 @@ bin\
   （要窗口版加 `--windowed`）。`check-ui.py` 必须真窗口（要做 DOM 审计），**只在用户要求时**跑。
 - 打发布包：`pack.cmd` → `dist\ChunithmStreamkit-<版本>.zip`（自带 `plugin\`，解压即用）。
   **pack.cmd 必须 ASCII + CRLF**：cmd.exe 读 UTF-8 中文注释会散架，LF 也会让它把整段当一行。
+- 打包前置检查（pack.cmd 自动跑，失败即中止）：`python tools/check_no_personal_paths.py`
+  （源码不许有开发机路径 / 私服痕迹 / 明文凭据）与 `python tools/gen_third_party.py --check`
+  （`docs/THIRD-PARTY.md` 是否过期）。
+- 包内 `manifest.json` 由 `tools/gen_manifest.py` 生成（version / pluginVersion / commit /
+  builtAtUtc / 文件 sha256）。`/api/status` 会读它并返回 `pkg_version`、`pkg_commit`、
+  `pkg_built_at`、`asi_matches_package`。开发副本或用户安装目录可手动跑
+  `python tools/gen_manifest.py <目录> <版本>` 生成一份。
 - **改 UI 逻辑别靠截图判断**：先在 `check-ui.py` 里加断言再改。过去靠肉眼，同一个"开关真值和 ini
   不一致"的问题修了四遍才被审计脚本抓出根因（设计稿的 `__cskUiLoad()` 会覆盖）。
 - 无边框窗口靠页面的 `.titlebar` 拖动，原生只实现 `WM_NCHITTEST` 和 postMessage 三个按钮。

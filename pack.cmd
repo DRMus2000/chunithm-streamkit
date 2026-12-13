@@ -87,6 +87,11 @@ type nul > "!STAGE!\data\.keep"
 rem docs: README + the Chinese manual only (skip AGENTS.md / HANDOFF.md)
 powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-ChildItem '*.md' | Where-Object { $_.Name -notmatch '^(AGENTS|HANDOFF)' } | Copy-Item -Destination '!STAGE!' -Force -ErrorAction SilentlyContinue"
 
+python "%CD%\tools\gen_manifest.py" "%CD%\!STAGE!" "!VER!"
+if errorlevel 1 (
+  echo [ERROR] manifest generation failed
+  exit /b 1
+)
 echo == zipping ==
 if not exist "dist" mkdir "dist"
 if exist "dist\!NAME!.zip" del /q "dist\!NAME!.zip"
