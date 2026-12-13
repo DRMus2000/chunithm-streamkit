@@ -10,6 +10,22 @@ rem NOTE: keep this file ASCII + CRLF; cmd.exe mangles UTF-8 and LF.
 rem ============================================================
 setlocal enabledelayedexpansion
 cd /d "%~dp0"
+rem ---- release preflight: no personal data / private-server traces ----
+where python >nul 2>nul
+if errorlevel 1 (
+  echo [WARN] python not found - skipping preflight checks
+) else (
+  python tools\check_no_personal_paths.py
+  if errorlevel 1 (
+    echo [ERROR] personal data found - fix before packing
+    exit /b 1
+  )
+  python tools\gen_third_party.py --check
+  if errorlevel 1 (
+    echo [ERROR] docs\THIRD-PARTY.md is stale - run python tools\gen_third_party.py
+    exit /b 1
+  )
+)
 
 set "SRC=launcher\dist"
 set "MODE=%~1"

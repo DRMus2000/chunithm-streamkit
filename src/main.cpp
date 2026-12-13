@@ -24,7 +24,7 @@ static std::string playsLogPath;   // web\plays_log.jsonl（每局一行明细�
 // —— 账号隔离 ——
 // 一个「卡 + 服务器」就是一套成绩，plays 也必须按账号分开存：
 // 同一台机换张卡玩，A 的成绩不该被 B 的 BEST 读走。
-// 账号键由启动器写到 <data_dir>\account.txt（不写游戏目录），形如 shiroaura_10229。
+// 账号键由启动器写到 <data_dir>\account.txt（不写游戏目录），形如 <server>_<uid>。
 static std::string g_webRoot;   // <data_dir>\web
 static bool g_acctWarned = false;   // 「account.txt 缺失」只提示一次
 
