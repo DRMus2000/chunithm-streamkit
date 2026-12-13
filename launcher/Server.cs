@@ -209,8 +209,17 @@ namespace StreamKit.Launcher
 
             // 手机页的局域网入口：游戏没开也能扫码（/pair -> /web/mobile.html，其余代理给本进程）
             // 是否真的开，按 ini 的 server.host 决定（127.0.0.1 = 只给本机，不监听手机端口）
-            MobileHost.Current = new MobileHost(_port);
-            ApplyMobileHost();
+            // headless（自检/开发实例）默认不起手机端：否则后台实例会一直占着 8771，
+            // 用户关了启动器后手机还能连进来，也会和真正的窗口实例抢端口。
+            if (_opt != null && _opt.Headless && !_opt.Mobile)
+            {
+                Log.Write("mobile: skipped (headless)");
+            }
+            else
+            {
+                MobileHost.Current = new MobileHost(_port);
+                ApplyMobileHost();
+            }
         }
 
         public void Stop()

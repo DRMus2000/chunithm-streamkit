@@ -99,6 +99,7 @@ namespace StreamKit.Launcher
         public bool Portable;    // --portable / portable.txt：状态目录放 <exe>\state，各份安装互不影响
         public bool Fresh;       // --fresh：测试模式，状态目录用临时目录、每次启动清空（模拟新用户，不保存账户）
         public bool Headless;    // --headless：只起 HTTP 服务，不建窗口（自动化/自检用，别在别人屏幕上弹窗）
+        public bool Mobile;      // --mobile：headless 时也起手机端（默认不起，避免后台实例占着 8771）
         public string Shot;      // --shot=文件：渲染完截一张就退出（自查用）
         public string Js;        // --js=脚本：截图前先跑一段 JS（切页、展开面板）
         public int ShotDelay = 1400;   // --shotdelay=ms：截图前等多久
@@ -127,6 +128,8 @@ namespace StreamKit.Launcher
                     o.Dev = true;
                 else if (a.Equals("--headless", StringComparison.OrdinalIgnoreCase))
                     o.Headless = true;
+                else if (a.Equals("--mobile", StringComparison.OrdinalIgnoreCase))
+                    o.Mobile = true;
                 else if (a.Equals("--fresh", StringComparison.OrdinalIgnoreCase))
                     o.Fresh = true;
                 else if (a.Equals("--portable", StringComparison.OrdinalIgnoreCase))
