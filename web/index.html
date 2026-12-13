@@ -2297,8 +2297,18 @@
   /* 整卡隐藏：SCORE 卡 / JUDGE 卡 */
   html.noscore .scoreline { display: none !important; }
   html.nojudge .judges { display: none !important; }
-/* 「判定数」单独关：只藏四个判定数那一行，判定条和快慢照常 */
-html.nojudgecount .judges { display: none !important; }
+/* 「判定数」是数据源开关，不是显示开关：卡保留，判定数退成灰色 + 一行提示，
+   否则用户会以为"关了判定数 = 不要 JUDGE 卡"（要整卡隐藏请用「显示 JUDGE 卡」） */
+html.nojudgecount .jcell,
+html.nojudgecount .jchart { opacity: .35; }
+html.nojudgecount .jhint { display: block; }
+.jhint {
+  display: none;
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.35;
+  opacity: .8;
+}
 /* 「分数」只管数字：藏起来但保留占位，避免整行跳动 */
 html.noscorevalue #score { visibility: hidden; }
 html.nocomboline #combo, html.nocomboline #maxcombo { visibility: hidden; }
@@ -2408,6 +2418,7 @@ html.nocomboline #combo, html.nocomboline #maxcombo { visibility: hidden; }
         <div class="jcell at"><span class="l">ATTACK</span><span class="v"><span class="n" id="at">0</span></span></div>
         <div class="jcell mi"><span class="l">MISS</span><span class="n" id="mi">0</span></div>
         </div>
+        <div class="jhint">判定数未读取 · 连击推算 / 达成徽章 / SCORE− 校准不可用（SCORE+ 钩子不受影响）</div>
         <div class="jchart" id="jchart">
           <div class="jpanel">
             <img class="jpbg" id="jpbg" alt="">
