@@ -65,6 +65,10 @@ bin\
 改完必须自己截图看一遍（无头 Chrome + 静态服务器预览即可），确认：
 布局没塌、没重叠、颜色符合预期，再向用户汇报。
 
+改界面（`design/*.html` / `*.css`）前先读 **`design/DESIGN_CONTRACT.md`**：尺寸允许值、页面骨架、验收命令都在里面。
+提需求用 **`design/REQ_TEMPLATE.md`** 的填空模板，一次只改一个页面，先要栏位表再要 CSS。
+验收追加 `python design/check-live.py --strict`：会打印每页 `scale`（刻度命中率）与 `edgesX`（卡片边线数）。
+
 ## 启动器（launcher/，C# + WebView2）
 
 - **界面不重写**：`design/*.html` + `design/*.css` 就是启动器界面，构建时拷成 `ui/`。

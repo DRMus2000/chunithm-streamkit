@@ -7,7 +7,8 @@
 """
 import json, subprocess, sys, time, urllib.request, base64, pathlib
 
-PORT_WEB = sys.argv[1] if len(sys.argv) > 1 else "8899"
+PORT_WEB = next((a for a in sys.argv[1:] if not a.startswith("-")), "8899")
+STRICT = "--strict" in sys.argv
 CHROME = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
 DEVPORT = 9390
 UDD = pathlib.Path(__file__).resolve().parent / ".cdp-profile"
@@ -24,6 +25,48 @@ PAGES = [
     (1, "pg-settings", "游戏设置"),
 ]
 SCROLL_OK = {"pg-board", "pg-mascot", "pg-profile", "pg-settings"}   # 内容多，允许滚动
+
+# 版面度量：只读 DOM 计算值，不判红。判据见 design/DESIGN_CONTRACT.md §6
+METRIC_JS = r'''
+(function(){
+  const sec=document.querySelector('#pages > section.on'); if(!sec) return 'null';
+  const OK=[0,1,2,3,4,6,8,9,10,11,12,13,14,16,20,22,24,26,30,32,34,36,40];
+  const PROPS=['paddingTop','paddingRight','paddingBottom','paddingLeft','marginTop','marginRight',
+               'marginBottom','marginLeft','rowGap','columnGap','borderRadius','fontSize'];
+  const nodes=[].slice.call(sec.querySelectorAll('*')).slice(0,700);
+  let total=0, hit=0; const off={};
+  for(const e of nodes){
+    const cs=getComputedStyle(e);
+    for(const p of PROPS){
+      const v=cs[p]; if(!v || v.indexOf('px')<0) continue;
+      const nums=v.match(/-?\d+(\.\d+)?/g)||[];
+      for(const s of nums){
+        const n=Math.round(parseFloat(s)*10)/10;
+        if(!isFinite(n)) continue;
+        total++;
+        if(OK.indexOf(n)>=0) hit++; else off[n]=(off[n]||0)+1;
+      }
+    }
+  }
+  const cards=[].slice.call(sec.querySelectorAll('.card')).filter(function(c){return c.getBoundingClientRect().width>10;});
+  const L={}, T={};
+  for(const c of cards){ const r=c.getBoundingClientRect();
+    const l=Math.round(r.left), t=Math.round(r.top);
+    L[l]=(L[l]||0)+1; T[t]=(T[t]||0)+1; }
+  const top=Object.keys(off).sort(function(a,b){return off[b]-off[a];}).slice(0,5)
+            .map(function(k){return k+'px*'+off[k];});
+  return JSON.stringify({
+    scale: total?Math.round(1000*hit/total)/10:null,
+    samples: total,
+    cards: cards.length,
+    edgesX: Object.keys(L).length,
+    edgesY: Object.keys(T).length,
+    offTop: top.join(' ')
+  });
+})()
+'''
+
+METRICS = []
 
 results = []
 def check(name, ok, detail=""):
@@ -146,6 +189,14 @@ def main():
         errs = ev("JSON.stringify(window.__errs||[])")
         check("无 JS 报错", json.loads(errs) == [], errs)
 
+        # 5b. 版面度量：刻度命中率 + 卡片边线数（只报数；--strict 才判红）
+        for idx, pid, label in PAGES:
+            ev("(function(){var e=document.querySelector('.rail-item[data-p=\"%d\"]'); if(e) e.click();})()" % idx)
+            time.sleep(0.9)
+            try: m = json.loads(ev(METRIC_JS) or "null")
+            except Exception: m = None
+            if m: METRICS.append((label, m))
+
         # 5. 截图存档
         for idx, pid, label in PAGES:
             ev("(function(){var e=document.querySelector('.rail-item[data-p=\"%d\"]'); if(e) e.click();})()" % idx)
@@ -165,6 +216,26 @@ main()
 bad = [r for r in results if not r[0]]
 for ok, name, detail in results:
     print(("PASS  " if ok else "FAIL  ") + name + ("" if ok else "  << " + str(detail)))
+
+# 版面度量：加 --strict 才影响退出码
+strict_fail = []
+if METRICS:
+    print()
+    print("=== 版面度量（%s）===" % ("--strict 生效" if STRICT else "只报数，加 --strict 才判红"))
+    print("%-10s %5s %6s %6s %7s  %s" % ("页面", "卡片", "edgesX", "edgesY", "scale%", "越界值 top"))
+    for label, m in METRICS:
+        sc = m.get("scale")
+        print("%-10s %5s %6s %6s %7s  %s" % (label, m.get("cards"), m.get("edgesX"), m.get("edgesY"),
+                                              ("-" if sc is None else "%.1f" % sc), m.get("offTop", "")))
+        if STRICT:
+            if sc is not None and sc < 50:
+                strict_fail.append("%s scale %.1f%% < 50%%" % (label, sc))
+            if (m.get("edgesX") or 0) > 5:
+                strict_fail.append("%s edgesX %s > 5" % (label, m.get("edgesX")))
+if strict_fail:
+    print()
+    for s in strict_fail:
+        print("STRICT  " + s)
 print()
 print("结果: %d 项通过, %d 项失败    截图: %s" % (len(results) - len(bad), len(bad), OUT))
-sys.exit(1 if bad else 0)
+sys.exit(1 if (bad or strict_fail) else 0)
