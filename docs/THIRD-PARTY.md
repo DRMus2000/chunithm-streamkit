@@ -17,6 +17,7 @@
 | WebView2 Runtime | Microsoft | Microsoft 可再分发组件 | 启动器内嵌浏览器内核，由系统 Edge 提供，包内不含其二进制 |
 | 曲库元数据 music_db.tsv / 别名表 | 落雪 lxns 社区数据 | 社区公开数据 | 曲名 / 定数 / 物量 / 别名；仅本地读取 |
 | 曲绘与游戏 UI 素材 | SEGA / CHUNITHM 版权方 | 版权素材，非开源 | 叠层只读用户本地游戏目录，本项目不分发 |
+| PresentMon（帧率指示器） | Intel / GameTechDev | MIT | fpsmeter\PresentMon-2.6.1-x64.exe，用 ETW 读取每帧呈现时间，仅本机运行 |
 
 ## 说明
 

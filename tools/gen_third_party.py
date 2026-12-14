@@ -22,6 +22,8 @@ FIXED = [
      "曲名 / 定数 / 物量 / 别名；仅本地读取"),
     ("曲绘与游戏 UI 素材", "SEGA / CHUNITHM 版权方", "版权素材，非开源",
      "叠层只读用户本地游戏目录，本项目不分发"),
+    ("PresentMon（帧率指示器）", "Intel / GameTechDev", "MIT",
+     "fpsmeter\\PresentMon-2.6.1-x64.exe，用 ETW 读取每帧呈现时间，仅本机运行"),
 ]
 
 
