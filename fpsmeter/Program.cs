@@ -245,7 +245,7 @@ namespace StreamKit.FpsMeter
             var psi = new ProcessStartInfo
             {
                 FileName = exe,
-                Arguments = "--process_name " + GameExe + " --output_stdout --no_console_stats --stop_existing_session --session_name CSKFpsMeter --terminate_on_proc_exit",
+                Arguments = "--process_name " + GameExe + " --output_stdout --no_console_stats --v1_metrics --stop_existing_session --session_name CSKFpsMeter --terminate_on_proc_exit",
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 RedirectStandardOutput = true,
@@ -344,12 +344,12 @@ namespace StreamKit.FpsMeter
             int it = -1, ip = -1, id = -1;
             for (int i = 0; i < cols.Length; i++)
             {
-                string c = cols[i].Trim().Trim('"');
-                if (c == "TimeInSeconds") it = i;
-                else if (c == "msBetweenPresents") ip = i;
-                else if (c == "msBetweenDisplayChange") id = i;
+                string c = cols[i].Trim().Trim('"').ToLowerInvariant();
+                if (c == "timeinseconds") it = i;
+                else if (c == "msbetweenpresents") ip = i;
+                else if (c == "msbeforedisplaychange") id = i;
             }
-            if (it < 0) return;
+            if (it < 0) { _state = "error"; _errText = "没认出 PresentMon 表头（第一列=" + (cols.Length > 0 ? cols[0].Trim().Trim('"') : "") + "）"; return; }
             _iT = it; _iPres = ip; _iDisp = id;
             _hasCols = true;
         }
@@ -359,7 +359,12 @@ namespace StreamKit.FpsMeter
             if (line == null) return;
             if (!_hasCols)
             {
-                if (line.StartsWith("Application,", StringComparison.Ordinal)) ParseHeader(SplitCsv(line).ToArray());
+                if (line.IndexOf("Application", StringComparison.OrdinalIgnoreCase) >= 0 && line.Contains(","))
+                {
+                    var hc = SplitCsv(line).ToArray();
+                    if (hc.Length >= 2 && hc[1].Trim().Trim('"').Equals("ProcessID", StringComparison.OrdinalIgnoreCase))
+                        ParseHeader(hc);
+                }
                 return;
             }
             try { if (_rawLog != null) _rawLog.WriteLine(line); } catch { }
