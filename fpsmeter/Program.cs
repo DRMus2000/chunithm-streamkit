@@ -28,6 +28,7 @@ namespace StreamKit.FpsMeter
     {
         public double T;
         public double Ms;
+        public double Gpu;
     }
 
     internal sealed class MeterForm : Form
@@ -45,7 +46,7 @@ namespace StreamKit.FpsMeter
 
         private Process _pm;
         private volatile bool _hasCols;
-        private int _iT = -1, _iPres = -1, _iDisp = -1;
+        private int _iT = -1, _iPres = -1, _iDisp = -1, _iGpu = -1;
         private volatile string _state = "wait";   // wait | starting | live | error
         private volatile string _errText = "";
         private string _logDir;
@@ -184,16 +185,19 @@ namespace StreamKit.FpsMeter
                 double dtMs = (elapsed - t) * 1000.0;
                 t = elapsed;
                 if (dtMs <= 0 || dtMs > 5000) continue;
-                AddFrame(t, dtMs);
+                // 模拟 GPU 活跃时间：平时 1-2ms，隔几帧冲一下 7-9ms（特效重帧）
+                double gpu = 0.8 + rnd.NextDouble() * 1.4;
+                if (n % 9 == 0) gpu = 6.5 + rnd.NextDouble() * 3.0;
+                AddFrame(t, dtMs, gpu);
                 WriteSummary(t);
             }
         }
 
-        private void AddFrame(double t, double ms)
+        private void AddFrame(double t, double ms, double gpu = 0)
         {
             lock (_lock)
             {
-                _frames.Add(new Frame { T = t, Ms = ms });
+                _frames.Add(new Frame { T = t, Ms = ms, Gpu = gpu });
                 _spark.Add(ms);
                 if (_spark.Count > SparkN) _spark.RemoveAt(0);
                 _lastT = t;
@@ -238,7 +242,7 @@ namespace StreamKit.FpsMeter
             {
                 _frames.Clear(); _spark.Clear(); _hasCols = false; _lastT = 0; _total = 0; _lastSummaryT = double.MinValue;
             }
-            _iT = _iPres = _iDisp = -1;
+            _iT = _iPres = _iDisp = _iGpu = -1;
             _state = "starting"; _errText = "";
             lock (_errBuf) _errBuf.Clear();
             OpenLogFiles();
@@ -311,7 +315,7 @@ namespace StreamKit.FpsMeter
                 string stamp = _logStamp.ToString("yyyyMMdd-HHmmss");
                 _rawLog = new StreamWriter(Path.Combine(_logDir, "fps-" + stamp + ".csv"), false, new UTF8Encoding(false)) { AutoFlush = true };
                 _sumLog = new StreamWriter(Path.Combine(_logDir, "fps-summary-" + stamp + ".csv"), false, new UTF8Encoding(false)) { AutoFlush = true };
-                _sumLog.WriteLine("time_seconds,fps,low1_fps,worst_ms,frames_in_5s");
+                _sumLog.WriteLine("time_seconds,fps,low1_fps,worst_ms,frames_in_5s,gpu_now_ms,gpu_peak_ms");
             }
             catch { _rawLog = null; _sumLog = null; }
         }
@@ -341,16 +345,17 @@ namespace StreamKit.FpsMeter
 
         private void ParseHeader(string[] cols)
         {
-            int it = -1, ip = -1, id = -1;
+            int it = -1, ip = -1, id = -1, ig = -1;
             for (int i = 0; i < cols.Length; i++)
             {
                 string c = cols[i].Trim().Trim('"').ToLowerInvariant();
                 if (c == "timeinseconds") it = i;
                 else if (c == "msbetweenpresents") ip = i;
                 else if (c == "msbetweendisplaychange") id = i;   // 之前笔误写成 before，导致一直用 pres 间隔
+                else if (c == "msgpuactive") ig = i;               // GPU 活跃时间（每帧）
             }
             if (it < 0) { _state = "error"; _errText = "没认出 PresentMon 表头（第一列=" + (cols.Length > 0 ? cols[0].Trim().Trim('"') : "") + "）"; return; }
-            _iT = it; _iPres = ip; _iDisp = id;
+            _iT = it; _iPres = ip; _iDisp = id; _iGpu = ig;
             _hasCols = true;
         }
 
@@ -375,7 +380,9 @@ namespace StreamKit.FpsMeter
             double disp = (_iDisp >= 0 && p.Count > _iDisp) ? Num(p[_iDisp]) : 0;
             double ms = disp > 0 ? disp : pres;
             if (!(ms > 0) || ms > 5000) return;
-            AddFrame(t, ms);
+            double gpu = (_iGpu >= 0 && p.Count > _iGpu) ? Num(p[_iGpu]) : 0;
+            if (gpu < 0) gpu = 0;
+            AddFrame(t, ms, gpu);
             WriteSummary(t);
         }
 
@@ -383,6 +390,8 @@ namespace StreamKit.FpsMeter
         {
             public bool ok;
             public double fps, low1, worst;
+            public double gpuNow, gpuPeak;
+            public bool hasGpu;
             public int n;
         }
 
@@ -396,12 +405,23 @@ namespace StreamKit.FpsMeter
                 double t1 = _lastT;
                 int n1 = 0;
                 var ms = new List<double>();
+                double gpuPeak = 0, gpuLast = 0;
+                bool anyGpu = false;
                 foreach (var f in _frames)
                 {
                     if (f.T >= t1 - 1.0) n1++;
-                    if (f.T >= t1 - 5.0) ms.Add(f.Ms);
+                    if (f.T >= t1 - 5.0)
+                    {
+                        ms.Add(f.Ms);
+                        if (f.Gpu > 0) anyGpu = true;
+                        if (f.Gpu > gpuPeak) gpuPeak = f.Gpu;
+                    }
                 }
                 if (ms.Count == 0) return s;
+                for (int i = _frames.Count - 1; i >= 0; i--) { if (_frames[i].Gpu > 0) { gpuLast = _frames[i].Gpu; break; } }
+                s.hasGpu = anyGpu;
+                s.gpuNow = gpuLast;
+                s.gpuPeak = gpuPeak;
                 s.fps = n1;
                 ms.Sort((a, b) => b.CompareTo(a));
                 int k = Math.Max(1, (int)Math.Round(ms.Count * 0.01));
@@ -426,8 +446,8 @@ namespace StreamKit.FpsMeter
             if (!s.ok) return;
             try
             {
-                _sumLog.WriteLine(string.Format(CultureInfo.InvariantCulture, "{0:F2},{1},{2:F1},{3:F2},{4}",
-                    t, (int)Math.Round(s.fps), s.low1, s.worst, s.n));
+                _sumLog.WriteLine(string.Format(CultureInfo.InvariantCulture, "{0:F2},{1},{2:F1},{3:F2},{4},{5:F2},{6:F2}",
+                    t, (int)Math.Round(s.fps), s.low1, s.worst, s.n, s.gpuNow, s.gpuPeak));
             }
             catch { }
         }
@@ -497,7 +517,13 @@ namespace StreamKit.FpsMeter
                 string worstTxt = st.ok ? st.worst.ToString("0.0", CultureInfo.InvariantCulture) + " ms" : "—";
                 TextRenderer.DrawText(g, worstTxt, fVal, new Point(x3, S(27)), st.ok && st.worst > 20 ? Color.FromArgb(255, 110, 110) : white, TextFormatFlags.NoPadding);
 
-                var rect = new Rectangle(S(12), S(60), S(W - 24), S(44));
+                // GPU 活跃时间（msGPUActive）：当前帧 + 最近 5 秒峰值
+                string gpuTxt;
+                if (st.hasGpu) gpuTxt = "GPU 活跃 " + st.gpuNow.ToString("0.0", CultureInfo.InvariantCulture) + " ms · 5s 峰值 " + st.gpuPeak.ToString("0.0", CultureInfo.InvariantCulture) + " ms";
+                else gpuTxt = "GPU 活跃 —（PresentMon 没给这列）";
+                TextRenderer.DrawText(g, gpuTxt, fTiny, new Point(S(14), S(47)), st.hasGpu && st.gpuPeak > 7.5 ? Color.FromArgb(255, 196, 0) : dim, TextFormatFlags.NoPadding);
+
+                var rect = new Rectangle(S(12), S(62), S(W - 24), S(42));
                 using (var bg = new SolidBrush(Color.FromArgb(9, 11, 14)))
                     g.FillRectangle(bg, rect);
                 double[] spark;
