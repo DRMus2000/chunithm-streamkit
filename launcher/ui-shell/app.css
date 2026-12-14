@@ -507,8 +507,10 @@ html.app .csk-consent .cc-d{font-size:12.5px;line-height:1.75;color:#3a3a42}
 html.app .csk-consent .cc-d b{color:#b23b3b;font-weight:800}
 html.app .csk-consent .cc-d code{background:#f4f5f8;border-radius:4px;padding:0 4px;font-size:11.5px}
 html.app .csk-consent .cc-sum{background:#f7f8fb;border-radius:12px;padding:10px 12px}
-html.app .csk-consent .cc-foot{display:flex;gap:10px;justify-content:flex-end;padding:14px 22px 18px;
+html.app .csk-consent .cc-foot{display:flex;flex-wrap:wrap;gap:10px;row-gap:8px;justify-content:flex-end;padding:14px 22px 18px;
   border-top:1px solid #f2f3f7}
+/* 按钮多到一行放不下时换行（以前 nowrap 会被 justify-content:flex-end 推到左边裁掉） */
+html.app .csk-consent .cc-foot > *{flex:0 0 auto;max-width:100%}
 html.app .csk-consent .cc-foot button{height:36px;border-radius:12px;padding:0 16px;font-weight:800;font-size:12.5px}
 /* 溢出兜底：.kv 的值里有很长的 Windows 路径，早先用了 nowrap，
    结果卡片被撑宽 → 整个页面出现横向滚动条、左边栏被推到屏幕外。

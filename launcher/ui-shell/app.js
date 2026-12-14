@@ -4660,8 +4660,8 @@
             '<div class="cc-sec"><div class="cc-d">只改主显示器；目标刷新率不支持时退到不高于它的最高值。</div></div>' +
           '</div>' +
           '<div class="cc-foot">' +
-            '<button class="sm ghost" data-dd="baseline">还原原版 start.bat</button>' +
-            '<button class="sm ghost" data-dd="restorebat">还原 start.bat（上一份）</button>' +
+            '<button class="sm ghost" data-dd="baseline" title="用原版基准（你最初那份 start.bat）覆盖">还原原版</button>' +
+            '<button class="sm ghost" data-dd="restorebat" title="用上一次保存前的 .bak-display 覆盖">还原上一份</button>' +
             '<button class="sm ghost" data-dd="restore">恢复原模式</button>' +
             '<button class="sm ghost" data-dd="now">立即应用</button>' +
             '<button class="sm pri" data-dd="save">保存</button>' +
