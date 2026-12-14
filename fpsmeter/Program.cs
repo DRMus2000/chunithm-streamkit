@@ -347,7 +347,7 @@ namespace StreamKit.FpsMeter
                 string c = cols[i].Trim().Trim('"').ToLowerInvariant();
                 if (c == "timeinseconds") it = i;
                 else if (c == "msbetweenpresents") ip = i;
-                else if (c == "msbeforedisplaychange") id = i;
+                else if (c == "msbetweendisplaychange") id = i;   // 之前笔误写成 before，导致一直用 pres 间隔
             }
             if (it < 0) { _state = "error"; _errText = "没认出 PresentMon 表头（第一列=" + (cols.Length > 0 ? cols[0].Trim().Trim('"') : "") + "）"; return; }
             _iT = it; _iPres = ip; _iDisp = id;
