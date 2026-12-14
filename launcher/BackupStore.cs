@@ -74,6 +74,8 @@ namespace StreamKit.Launcher
             try
             {
                 if (!File.Exists(target)) return null;
+                // 第一次要改这个文件 → 先把"还没被改过的样子"存成原版基准（已存在则不动）
+                try { Baseline.EnsureFor(target); } catch { }
                 Directory.CreateDirectory(Dir);
                 var p = PathFor(target, suffix);
                 File.Copy(target, p, true);
@@ -177,6 +179,7 @@ namespace StreamKit.Launcher
             try
             {
                 if (!File.Exists(target)) return null;
+                try { Baseline.EnsureFor(target); } catch { }
                 Directory.CreateDirectory(Dir);
                 var p = PathFor(target, suffix);
                 File.Copy(target, p, true);

@@ -69,6 +69,7 @@
       <div class="mdFoot">
         <span class="hint" id="ptBak">备份：—</span>
         <button class="btn-pill" id="ptRevert">还原备份</button>
+        <button class="btn-pill" id="ptBaseline">还原原版（基准）</button>
         <button class="btn-pill btn-dark" id="ptApply">应用选中</button>
       </div>
     </div>
@@ -1970,6 +1971,28 @@ document.querySelectorAll('.mini-mascot .acts button').forEach(function(b){
         if(rbox){
           rbox.className='ptresult '+(d.ok?'ok':'bad');
           rbox.textContent=d.ok?'已用备份还原 · 游戏本体回到打补丁前的字节':('还原失败：'+(d.error||''));
+        }
+        if(d.ok) loadPatch();
+      });
+    });
+  };
+
+  document.getElementById('ptBaseline').onclick=function(){
+    askCard({
+      title:'还原原版 chusanApp.exe（基准）',
+      okLabel:'还原原版',
+      cancelLabel:'不还原',
+      sections:[
+        { t:'会做什么', html:'用启动器的「原版基准」（第一次打补丁前保存的原版 exe）覆盖 <code>chusanApp.exe</code>。当前这份会先备份成 <code>.bak-before-restore-时间戳</code>。' },
+        { t:'影响', html:'所有补丁失效，游戏回到没打补丁的原版字节。确认游戏已关闭再操作。' }
+      ]
+    }, '用原版基准覆盖 chusanApp.exe？').then(function(go){
+      if(!go) return;
+      post('/api/baseline/restore',{name:'chusanApp.exe'}).then(function(d){
+        var rbox=document.getElementById('ptResult');
+        if(rbox){
+          rbox.className='ptresult '+(d.ok?'ok':'bad');
+          rbox.textContent=d.ok?'已还原原版 · chusanApp.exe 回到基准字节':('还原失败：'+((d.errors&&d.errors[0])||d.error||''));
         }
         if(d.ok) loadPatch();
       });

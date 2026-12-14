@@ -30,7 +30,12 @@ namespace StreamKit.Launcher
         private int _port;
         private string _prefix;
 
-        public Server(LaunchOptions opt) { _opt = opt; }
+        public Server(LaunchOptions opt)
+        {
+            _opt = opt;
+            // 启动就把原版基准补齐（老安装从备份仓挑最接近原版的，新安装直接抓当前文件）
+            try { Baseline.EnsureAll(); } catch (Exception e) { Log.Write("baseline ensure failed: " + e.Message); }
+        }
 
         public string Url => "http://127.0.0.1:" + _port + "/";
         public string EntryUrl => Url + Paths.LauncherRelPath + "?app";
@@ -1432,6 +1437,8 @@ namespace StreamKit.Launcher
                 case "session": Session(ctx); return;
                 case "open": Open(ctx, method); return;
                 case "display": Display(ctx, method); return;
+                case "baseline": BaselineEndpoint(ctx, method); return;
+                case "baseline/restore": BaselineEndpoint(ctx, method); return;
                 case "patch": Patch(ctx, method); return;
                 case "segatools": Segatools(ctx, method); return;
                 case "segatools/presets": SegatoolsPresets(ctx, method); return;
@@ -4781,6 +4788,45 @@ namespace StreamKit.Launcher
                 ["auto"] = true,          // 由 start.bat 控制，恒为 true
                 ["source"] = bat != null ? "start.bat" : "state"
             };
+        }
+
+        /// <summary>原版基准：GET 列出（含是否已抓、来源、时间）；POST {name} 或 {all:true} 还原。</summary>
+        private void BaselineEndpoint(HttpListenerContext ctx, string method)
+        {
+            if (method == "GET")
+            {
+                try { Baseline.EnsureAll(); } catch { }
+                TryJson(ctx, 200, Baseline.Info());
+                return;
+            }
+            ReadBody(ctx, body =>
+            {
+                bool all = false;
+                try { if (body?["all"] != null) all = body["all"].GetValue<bool>(); } catch { }
+                string name = body?["name"]?.ToString() ?? "";
+                if (Paths.GameRunning)
+                {
+                    TryJson(ctx, 409, new JsonObject { ["ok"] = false, ["error"] = "游戏正在运行，先关掉游戏再还原" });
+                    return;
+                }
+                var names = all ? Baseline.Names : new[] { name };
+                var done = new JsonArray();
+                var failed = new JsonArray();
+                foreach (var n in names)
+                {
+                    if (string.IsNullOrEmpty(n)) { failed.Add("缺少 name"); continue; }
+                    string err;
+                    if (Baseline.Restore(n, out err)) done.Add(n);
+                    else failed.Add(n + "：" + err);
+                }
+                TryJson(ctx, 200, new JsonObject
+                {
+                    ["ok"] = failed.Count == 0,
+                    ["restored"] = done,
+                    ["errors"] = failed,
+                    ["info"] = Baseline.Info()
+                });
+            });
         }
 
         private void Display(HttpListenerContext ctx, string method)

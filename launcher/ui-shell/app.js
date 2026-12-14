@@ -4200,6 +4200,8 @@
       if (st.mode === 'ini') {
         el.innerHTML =
           '<button class="sgm-link" data-sgm="restore">用 .bak 还原</button>' +
+          '<button class="sgm-link" data-sgm="baseline">还原原版（基准）</button>' +
+          '<button class="sgm-link" data-sgm="baselineall">彻底还原三项</button>' +
           '<span class="sgm-hint">' + (st.dirty ? '有未写入的改动' : '和文件一致') + '</span>' +
           '<span class="grow"></span>' +
           '<button class="sgm-apply" data-sgm="writeini">应用</button>';
@@ -4212,6 +4214,8 @@
       var n = sgDiffCount(st.draft, st.fileVals);
       el.innerHTML =
         '<span class="sgm-hint">' + (n ? (n + ' 项会写进 segatools.ini') : '和 ini 一致，应用不会改动文件') + '</span>' +
+        '<button class="sgm-link" data-sgm="baseline">还原原版（基准）</button>' +
+        '<button class="sgm-link" data-sgm="baselineall">彻底还原三项</button>' +
         '<span class="grow"></span>' +
         '<button class="sgm-apply" data-sgm="apply">应用</button>';
     }
@@ -4396,6 +4400,8 @@
 
       if (act === 'close') { closeDlg(); return; }
       if (act === 'restore') { restore(); return; }
+      if (act === 'baseline') { restoreBaseline(); return; }
+      if (act === 'baselineall') { restoreBaselineAll(); return; }
       if (act === 'new') { showForm('新建预设（采集当前 ini）', '', '保存为预设', createPreset); return; }
       if (act === 'save') { savePreset(); return; }
       if (act === 'apply') { askApply(); return; }
@@ -4482,6 +4488,52 @@
               renderAll(); paintSegatoolsSummary();
             });
           } else { toastMessage((r && r.error) || '还原失败'); log('还原失败'); }
+        });
+      });
+    }
+
+    function restoreBaseline() {
+      cskConfirm({
+        title: '还原原版 segatools.ini（基准）',
+        okLabel: '还原原版',
+        cancelLabel: '算了',
+        sections: [
+          { t: '会做什么', html: '用启动器的「原版基准」（第一次改动前保存的那份）覆盖现在的 <code>segatools.ini</code>。' },
+          { t: '注意', html: '当前这份会先备份成 <code>.bak-before-restore-时间戳</code>，需要时还能找回。改完要重启游戏。' }
+        ]
+      }).then(function (go) {
+        if (!go) return;
+        postJson('/api/baseline/restore', { name: 'segatools.ini' }).then(function (r) {
+          if (r && r.ok) {
+            toastMessage('已还原原版 segatools.ini'); log('已还原原版（基准）');
+            loadIni().then(function () { renderAll(); paintSegatoolsSummary(); });
+          } else {
+            var msg = (r && r.errors && r.errors[0]) || (r && r.error) || '还原失败';
+            toastMessage(msg); log(msg);
+          }
+        });
+      });
+    }
+
+    function restoreBaselineAll() {
+      cskConfirm({
+        title: '彻底还原原版（三项基准）',
+        okLabel: '全部还原',
+        cancelLabel: '算了',
+        sections: [
+          { t: '会覆盖这三份', html: '<code>segatools.ini</code> · <code>start.bat</code> · <code>chusanApp.exe</code><br>全部用启动器的「原版基准」覆盖回游戏目录。' },
+          { t: '注意', html: '当前三份都会先备份成 <code>.bak-before-restore-时间戳</code>，需要时还能找回。游戏必须已关闭；还原后重启游戏。' }
+        ]
+      }).then(function (go) {
+        if (!go) return;
+        postJson('/api/baseline/restore', { all: true }).then(function (r) {
+          if (r && r.ok) {
+            toastMessage('已彻底还原三项原版'); log('已彻底还原三项（基准）');
+            loadIni().then(function () { renderAll(); paintSegatoolsSummary(); });
+          } else {
+            var msg = (r && r.errors && r.errors[0]) || (r && r.error) || '还原失败';
+            toastMessage(msg); log(msg);
+          }
         });
       });
     }
@@ -4608,7 +4660,8 @@
             '<div class="cc-sec"><div class="cc-d">只改主显示器；目标刷新率不支持时退到不高于它的最高值。</div></div>' +
           '</div>' +
           '<div class="cc-foot">' +
-            '<button class="sm ghost" data-dd="restorebat">还原 start.bat</button>' +
+            '<button class="sm ghost" data-dd="baseline">还原原版 start.bat</button>' +
+            '<button class="sm ghost" data-dd="restorebat">还原 start.bat（上一份）</button>' +
             '<button class="sm ghost" data-dd="restore">恢复原模式</button>' +
             '<button class="sm ghost" data-dd="now">立即应用</button>' +
             '<button class="sm pri" data-dd="save">保存</button>' +
@@ -4649,6 +4702,20 @@
         var b = e.target.closest ? e.target.closest('[data-dd]') : null;
         if (!b) return;
         var act = b.getAttribute('data-dd');
+        if (act === 'baseline') {
+          cskConfirm({
+            title: '还原原版 start.bat（基准）',
+            okLabel: '还原原版',
+            sections: [{ t: '会做什么', html: '用启动器的「原版基准」（你最初那份 start.bat，不含启动器加的显示模式段）覆盖现在的 <code>start.bat</code>。当前这份会先备份。' }]
+          }).then(function (go) {
+            if (!go) return;
+            postJson('/api/baseline/restore', { name: 'start.bat' }).then(function (r) {
+              toastMessage(r && r.ok ? '已还原原版 start.bat' : ('还原失败：' + ((r && r.errors && r.errors[0]) || (r && r.error) || '未知')));
+              paintDisplaySummary();
+            });
+          });
+          return;
+        }
         if (act === 'restorebat') {
           cskConfirm({
             title: '还原 start.bat',
