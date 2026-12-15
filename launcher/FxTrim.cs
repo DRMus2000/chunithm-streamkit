@@ -115,6 +115,8 @@ namespace StreamKit.Launcher
 
                 res["ok"] = true;
                 res["data_dir"] = data;
+                res["game_root"] = GameRoot ?? "";
+                res["bin_dir"] = bin ?? "";
                 res["has_stubs"] = Directory.Exists(StubDir) && File.Exists(Path.Combine(StubDir, Acroarts[0]));
                 res["notes"] = new JsonObject
                 {

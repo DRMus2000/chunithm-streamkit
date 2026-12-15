@@ -5353,6 +5353,7 @@
     if (!body) return;
     if (!f || !f.ok) { body.innerHTML = '<div class="hint">' + esc((f && f.error) || '读取失败') + '</div>'; return; }
     var n = f.notes || {}, s = f.stage || {};
+    var root = f.game_root || '';
     var nState = n.disabled ? '已关闭' : (n.partial ? '部分关闭' : '生效中');
     var nCls = n.disabled ? ' bad' : ' ok';
     var nDesc = n.disabled
@@ -5363,21 +5364,37 @@
     var sDesc = s.disabled
       ? ('背景动画已停用：data\\A000 与 option 下共 ' + (s.off | 0) + ' 处 stage 已移走；可随时还原')
       : ((s.partial ? '部分关闭：' : '') + '当前有 ' + (s.on | 0) + ' 处背景动画 stage 生效' + ((s.off | 0) ? '，' + (s.off | 0) + ' 处已停用' : '') + '；关掉可让切歌/MV 更轻');
+    var nSrc = '来源：' + root + '\\data\\acroarts（9 个 afb）· ' + root + '\\data\\uvc（uvc）';
+    var sSrc = '来源：' + root + '\\data\\A000\\stage · ' + (f.bin_dir || (root + '\\bin')) + '\\option\\A*\\stage';
     body.innerHTML =
       '<div class="ditem"><div class="dtop">' +
         '<span class="dn">音符特效（ExTap 粒子）</span>' +
         '<span class="ds' + nCls + '">' + nState + '</span>' +
         '<span class="dact"><button class="sm ghost" data-fx="' + (n.disabled ? 'notes-on' : 'notes-off') + '">' + (n.disabled ? '还原' : '关掉') + '</button></span>' +
-      '</div><div class="dd">' + esc(nDesc) + '</div></div>' +
+      '</div><div class="dd">' + esc(nDesc) + '</div><div class="dd">' + esc(nSrc) + '</div></div>' +
       '<div class="ditem"><div class="dtop">' +
         '<span class="dn">背景动画（stage）</span>' +
         '<span class="ds' + sCls + '">' + sState + '</span>' +
         '<span class="dact"><button class="sm ghost" data-fx="' + (s.disabled ? 'stage-on' : 'stage-off') + '">' + (s.disabled ? '还原' : '关掉') + '</button></span>' +
-      '</div><div class="dd">' + esc(sDesc) + '</div></div>';
+      '</div><div class="dd">' + esc(sDesc) + '</div><div class="dd">' + esc(sSrc) + '</div></div>';
   }
   function loadFxInfo() {
     return getJson('/api/fx').then(function (f) { paintFxInfo(f); }).catch(function () {});
   }
+  var FX_CONFIRM = {
+    'notes-off': { title: '关闭音符特效（ExTap 粒子）', ok: '关掉', done: '已关闭音符特效', sec: [
+        { t: '会做什么', html: '把 <code>data\\acroarts</code> 里 9 个 ExTap 粒子文件换成空白占位（原文件先存进 <code>acroarts\\DISABLED</code>），并把 <code>data\\uvc</code> 里 8 个特效文件移到 <code>uvc\\DISABLED</code>。' },
+        { t: '影响', html: 'ExTap 等打击粒子不再显示，可降低 GPU 峰值、减少掉帧；之后随时可以在这里点「还原」。<b>重启游戏后生效。</b>' } ] },
+    'notes-on': { title: '还原音符特效（ExTap 粒子）', ok: '还原', done: '已还原音符特效', sec: [
+        { t: '会做什么', html: '把 <code>acroarts\\DISABLED</code> 里的 9 个原版 afb 和 <code>uvc\\DISABLED</code> 里的 8 个原版 uvc 搬回游戏目录。' },
+        { t: '影响', html: '打击特效恢复显示，GPU 负载会回到精简前。<b>重启游戏后生效。</b>' } ] },
+    'stage-off': { title: '关闭背景动画（stage）', ok: '关掉', done: '已关闭背景动画', sec: [
+        { t: '会做什么', html: '把 <code>data\\A000\\stage</code> 和 <code>bin\\option\\A*\\stage</code> 移到各自目录的 <code>DISABLED\\stage</code>。' },
+        { t: '影响', html: '切歌画面 / MV 的背景动画不再显示，之后随时可还原。<b>重启游戏后生效。</b>' } ] },
+    'stage-on': { title: '还原背景动画（stage）', ok: '还原', done: '已还原背景动画', sec: [
+        { t: '会做什么', html: '把各处 <code>DISABLED\\stage</code> 搬回 <code>stage</code> 原位（data\\A000 与 bin\\option\\A*）。' },
+        { t: '影响', html: '背景动画恢复显示，GPU 负载会回到精简前。<b>重启游戏后生效。</b>' } ] }
+  };
   function wireFxActions() {
     var box = document.getElementById('fxCard');
     if (!box || box.getAttribute('data-wired')) return;
@@ -5386,13 +5403,14 @@
       var b = e.target.closest ? e.target.closest('[data-fx]') : null;
       if (!b) return;
       var act = b.getAttribute('data-fx');
-      postJson('/api/fx', { action: act }).then(function (r) {
-        if (r && r.ok) {
-          toastMessage(act.indexOf('-off') > 0 ? '已关闭特效 · 重启游戏后生效' : '已还原特效 · 重启游戏后生效');
-          paintFxInfo(r);
-        } else {
-          toastMessage('操作失败：' + ((r && r.error) || '未知'));
-        }
+      var cf = FX_CONFIRM[act];
+      if (!cf) return;
+      cskConfirm({ title: cf.title, okLabel: cf.ok, cancelLabel: '先不动', sections: cf.sec }).then(function (go) {
+        if (!go) return;
+        postJson('/api/fx', { action: act }).then(function (r) {
+          if (r && r.ok) { toastMessage(cf.done + ' · 重启游戏后生效'); paintFxInfo(r); }
+          else toastMessage('操作失败：' + ((r && r.error) || '未知'));
+        });
       });
     });
   }
