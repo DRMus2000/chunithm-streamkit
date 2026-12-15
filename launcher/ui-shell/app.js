@@ -5328,6 +5328,75 @@
     }).catch(function () {});
   }
 
+  /* ---------------- 特效精简（游戏设置 → 特效精简） ---------------- */
+  var FX_ST = null;
+  function ensureFxCard() {
+    var sec = document.getElementById('pg-settings');
+    if (!sec) return null;
+    var box = document.getElementById('fxCard');
+    if (box) return box;
+    box = document.createElement('div');
+    box.className = 'card';
+    box.id = 'fxCard';
+    box.innerHTML =
+      '<div class="card-h">特效精简</div>' +
+      '<div id="fxBody"><div class="hint">读取中…</div></div>' +
+      '<div class="hint" id="fxNote">关掉的特效文件会原样留在游戏目录的 DISABLED 文件夹里，随时可还原；改完重启游戏生效。</div>';
+    sec.appendChild(box);
+    wireFxActions();
+    return box;
+  }
+  function paintFxInfo(f) {
+    FX_ST = f;
+    if (!ensureFxCard()) return;
+    var body = document.getElementById('fxBody');
+    if (!body) return;
+    if (!f || !f.ok) { body.innerHTML = '<div class="hint">' + esc((f && f.error) || '读取失败') + '</div>'; return; }
+    var n = f.notes || {}, s = f.stage || {};
+    var nState = n.disabled ? '已关闭' : (n.partial ? '部分关闭' : '生效中');
+    var nCls = n.disabled ? ' bad' : ' ok';
+    var nDesc = n.disabled
+      ? ('ExTap 粒子：9 个 afb 已换成空白 · ' + (n.uvc_disabled | 0) + ' 个 uvc 已停用；可随时还原')
+      : ((n.partial ? '部分关闭：' : '') + '当前 ' + (n.uvc_active | 0) + ' 个 uvc 特效生效' + (n.stubbed ? '，' + n.stubbed + ' 个 afb 已替换' : '') + '；关掉可减少 GPU 峰值');
+    var sState = s.disabled ? '已关闭' : (s.partial ? '部分关闭' : '生效中');
+    var sCls = s.disabled ? ' bad' : ' ok';
+    var sDesc = s.disabled
+      ? ('背景动画已停用：data\\A000 与 option 下共 ' + (s.off | 0) + ' 处 stage 已移走；可随时还原')
+      : ((s.partial ? '部分关闭：' : '') + '当前有 ' + (s.on | 0) + ' 处背景动画 stage 生效' + ((s.off | 0) ? '，' + (s.off | 0) + ' 处已停用' : '') + '；关掉可让切歌/MV 更轻');
+    body.innerHTML =
+      '<div class="ditem"><div class="dtop">' +
+        '<span class="dn">音符特效（ExTap 粒子）</span>' +
+        '<span class="ds' + nCls + '">' + nState + '</span>' +
+        '<span class="dact"><button class="sm ghost" data-fx="' + (n.disabled ? 'notes-on' : 'notes-off') + '">' + (n.disabled ? '还原' : '关掉') + '</button></span>' +
+      '</div><div class="dd">' + esc(nDesc) + '</div></div>' +
+      '<div class="ditem"><div class="dtop">' +
+        '<span class="dn">背景动画（stage）</span>' +
+        '<span class="ds' + sCls + '">' + sState + '</span>' +
+        '<span class="dact"><button class="sm ghost" data-fx="' + (s.disabled ? 'stage-on' : 'stage-off') + '">' + (s.disabled ? '还原' : '关掉') + '</button></span>' +
+      '</div><div class="dd">' + esc(sDesc) + '</div></div>';
+  }
+  function loadFxInfo() {
+    return getJson('/api/fx').then(function (f) { paintFxInfo(f); }).catch(function () {});
+  }
+  function wireFxActions() {
+    var box = document.getElementById('fxCard');
+    if (!box || box.getAttribute('data-wired')) return;
+    box.setAttribute('data-wired', '1');
+    box.addEventListener('click', function (e) {
+      var b = e.target.closest ? e.target.closest('[data-fx]') : null;
+      if (!b) return;
+      var act = b.getAttribute('data-fx');
+      postJson('/api/fx', { action: act }).then(function (r) {
+        if (r && r.ok) {
+          toastMessage(act.indexOf('-off') > 0 ? '已关闭特效 · 重启游戏后生效' : '已还原特效 · 重启游戏后生效');
+          paintFxInfo(r);
+        } else {
+          toastMessage('操作失败：' + ((r && r.error) || '未知'));
+        }
+      });
+    });
+  }
+
   /* 账号管理弹窗：列表 + 切换 / 改名 / 删除 + 新建 */
   function openCardManager() {
     var old = document.getElementById('cskCards');
@@ -5820,6 +5889,7 @@
 
         paintDataCards();
         loadCardInfo();
+        loadFxInfo();
       } catch (err) {
         Log2('refreshReady paint failed: ' + (err && err.message));
       }

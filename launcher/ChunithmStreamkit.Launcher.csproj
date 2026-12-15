@@ -44,6 +44,8 @@
     <Content Include="..\build_zig\chunithm_streamkit.asi" Link="plugin\chunithm_streamkit.asi" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('..\build_zig\chunithm_streamkit.asi')" />
     <Content Include="..\config\chunithm_streamkit.ini.example" Link="plugin\chunithm_streamkit.ini.example" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\config\music_alias.tsv" Link="plugin\music_alias.tsv" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!-- 特效精简用的空白 afb（关 ExTap 粒子）：随启动器分发，运行时可从 <exe>\fx-stubs\ 取 -->
+    <Content Include="fx-stubs\**\*" Link="fx-stubs\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

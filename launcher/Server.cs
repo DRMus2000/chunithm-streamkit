@@ -1438,6 +1438,7 @@ namespace StreamKit.Launcher
                 case "open": Open(ctx, method); return;
                 case "display": Display(ctx, method); return;
                 case "baseline": BaselineEndpoint(ctx, method); return;
+                case "fx": FxEndpoint(ctx, method); return;
                 case "baseline/restore": BaselineEndpoint(ctx, method); return;
                 case "patch": Patch(ctx, method); return;
                 case "segatools": Segatools(ctx, method); return;
@@ -4791,6 +4792,44 @@ namespace StreamKit.Launcher
         }
 
         /// <summary>原版基准：GET 列出（含是否已抓、来源、时间）；POST {name} 或 {all:true} 还原。</summary>
+        /// <summary>特效精简：GET 状态；POST {action: notes-off|notes-on|stage-off|stage-on}。</summary>
+        private void FxEndpoint(HttpListenerContext ctx, string method)
+        {
+            if (method == "GET")
+            {
+                TryJson(ctx, 200, FxTrim.Status());
+                return;
+            }
+            ReadBody(ctx, body =>
+            {
+                var act = body?["action"]?.ToString() ?? "";
+                if (Paths.GameRunning)
+                {
+                    TryJson(ctx, 409, new JsonObject { ["ok"] = false, ["error"] = "游戏正在运行，先关掉游戏再改特效" });
+                    return;
+                }
+                string err = null;
+                bool ok;
+                try
+                {
+                    switch (act)
+                    {
+                        case "notes-off": ok = FxTrim.DisableNotes(out err); break;
+                        case "notes-on": ok = FxTrim.EnableNotes(out err); break;
+                        case "stage-off": ok = FxTrim.DisableStage(out err); break;
+                        case "stage-on": ok = FxTrim.EnableStage(out err); break;
+                        default: ok = false; err = "未知动作：" + act; break;
+                    }
+                }
+                catch (Exception e) { ok = false; err = e.Message; }
+                var res = FxTrim.Status();
+                res["ok"] = ok;
+                if (!ok && err != null) res["error"] = err;
+                Log.Write("fx: " + act + " ok=" + ok + (ok ? "" : " err=" + err));
+                TryJson(ctx, ok ? 200 : 500, res);
+            });
+        }
+
         private void BaselineEndpoint(HttpListenerContext ctx, string method)
         {
             if (method == "GET")
