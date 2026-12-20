@@ -36,6 +36,10 @@
   var q = new URLSearchParams(location.search);
   if (q.get('bg') === '1') document.body.classList.add('debug');
   var skin = q.get('skin') || 'kirby';
+  // Old OBS browser-source URLs stay valid after the display rename.
+  var SKIN_ALIAS = {act01:'Priestess01',act02:'Priestess02',act03:'Priestess03',
+                    act04:'Priestess04',act05:'amiya01',act06:'amiya02'};
+  skin = SKIN_ALIAS[skin] || skin;
   var sheetName = q.get('sheet') || skin;
   var scale = parseFloat(q.get('scale') || '1') || 1;
   var loopBeatsParam = parseFloat(q.get('loopBeats') || '0') || 0;

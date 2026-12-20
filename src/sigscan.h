@@ -19,11 +19,12 @@
 
 namespace csk {
 
-// 32 位进程的可扫描上限（x64 则用指针上限）
+// 进程的可扫描上限：游戏 exe 带 LARGE_ADDRESS_AWARE，32 位进程也能用到 4GB 用户空间；
+// 旧的 0x7FFF0000 只扫到 2GB，堆分配越过 2GB 后判定对象/曲目对象全部漏检。
 #ifdef _WIN64
 static const uintptr_t kScanMaxAddr = (uintptr_t)0x7FFFFFFFFFFFull;
 #else
-static const uintptr_t kScanMaxAddr = (uintptr_t)0x7FFF0000u;
+static const uintptr_t kScanMaxAddr = (uintptr_t)0xFFFF0000u;
 #endif
 
 // 全地址空间只读区域枚举：对每个 MEM_COMMIT 且可读的区域调用 fn。

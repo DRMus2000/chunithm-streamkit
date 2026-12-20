@@ -150,6 +150,11 @@ def check_scene(name, audit, probe, master, want_probe_blocked, want_master_clic
         return
     ok("ini 已加载", audit.get("ready") is True)
 
+    ok("打歌企鹅操作与资源状态一致", audit.get("avatarControl") is True)
+    ok("公共企鹅操作与资源状态一致", audit.get("commonAvatarControl") is True)
+    ok("自定义小人资源受保护", audit.get("nativeAvatarProtected") is True)
+    ok("小人页有独立的游戏皮肤应用入口", audit.get("skinApply") is True)
+    ok("游戏小人独立显示设置", audit.get("overlayControl") is True)
     maps = audit.get("mappings") or []
     missing = [m["sel"] for m in maps if m.get("dom") is None]
     ok("映射选择器都能找到", not missing, str(missing))

@@ -2771,7 +2771,7 @@ if (/[?&]noqdiff=1/.test(location.search)) document.documentElement.classList.ad
       NT_CACHE[key] = nt;
       try { localStorage.setItem('csk_nt_' + key, nt); } catch (e) {}
     }
-    if (ms > 0 && ms < 1010000) {
+    if (judgedNow > 0 && g.in_game === true && ms > 0 && ms < 1010000) {
       var loss = 0.01 * (g.justice | 0) + 0.51 * (g.attack | 0) + 1.01 * (g.miss | 0);
       var lost = 1010000 - ms;
       if (loss > 0 && lost > 0) {
@@ -2814,30 +2814,31 @@ if (/[?&]noqdiff=1/.test(location.search)) document.documentElement.classList.ad
   // 不再让「公式」抢在前面 —— 公式依赖 note_total 反推，自制谱会偏；钩子是游戏自己算的数。
   function scorePair(g) {
     var f = formulaScores(g);
-    var hook = g.score_cur | 0;
     var res = g.result_score | 0;
+    var judged = (g.justice_crit | 0) + (g.justice | 0) + (g.attack | 0) + (g.miss | 0);
+    // 钩子值只有在游玩中且已经出现真实判定后才属于本局；开局过渡值不算成绩。
+    var live = (g.in_game === true) && judged > 0;
+    var hook = g.score_cur | 0;
     var plus, srcPlus;
-    // 只有两条来源：钩子有值 → 用钩子；没有 → 公式。结算不换源。
-    // （result_score 只在钩子和公式都拿不到时兜底，见最后一个分支）
-    if (hook > 0 && hook <= 1010000) {
+    if (live && hook > 0 && hook <= 1010000) {
       plus = hook; srcPlus = 'hook';
     } else if (f.plus > 0) {
       plus = f.plus; srcPlus = 'formula';
     } else if (!g.in_game && res > 0 && res <= 1010000) {
-      // 兜底：钩子没值、公式也没数据，且不在对局中 —— 只用来在结算界面
-      // 显示一个数，对局中绝不拿它（否则开局第一拍会蹦上一局的分）
       plus = res; srcPlus = 'result';
     } else {
       plus = 0; srcPlus = 'none';
     }
-    // SCORE− 也改成「钩子优先、公式兜底」：max_score hook（0x…）就是游戏自己算的
-    // 理论最高分，逐分准确；公式是 floor 取整，会差 ±1。以前公式抢在前面，
-    // 所以开了「score− 钩子」也照样偏 1 分。
     var msHook = g.max_score | 0;
-    var minus = (msHook > 0 && msHook <= 1010000) ? msHook : (f.minus > 0 ? f.minus : 0);
+    // 新插件明确报告 +0x18C 是否属于本局；旧插件没有该字段时沿用判定后的兼容路径。
+    var nativeRaw = typeof g.raw_score_valid === 'boolean';
+    var haveMsHook = live && msHook > 0 && msHook <= 1010000 &&
+                     (!nativeRaw || g.raw_score_valid === true);
+    var hookFinal = live && hook > 0 && hook <= 1010000 && f.nt > 0 && judged >= f.nt;
+    var minus = haveMsHook ? msHook : (hookFinal ? hook : (f.minus > 0 ? f.minus : 0));
     return {
       plus: plus, minus: minus, nt: f.nt, srcPlus: srcPlus,
-      srcMinus: (msHook > 0 && msHook <= 1010000) ? 'hook' : (f.minus > 0 ? 'formula' : 'none')
+      srcMinus: haveMsHook ? 'hook' : (hookFinal ? 'hook-final' : (f.minus > 0 ? 'formula' : 'none'))
     };
   }
   window.__cskScorePair = scorePair;   // 自检用
@@ -2848,6 +2849,11 @@ if (/[?&]noqdiff=1/.test(location.search)) document.documentElement.classList.ad
   var _cmb = { jc: 0, ju: 0, at: 0, mi: 0, combo: 0, max: 0 };
   var LAST_MID = -1;   // 上一帧的 music_id：换曲时把连击/判定状态清零
   var RUN_MAX = 0;     // 本曲历史最大连击：单调递增，只有换曲才清零
+  var RUN_HAS_DISP = false;   // 本局已读到游戏自己的 combo 字段（分数结构体 +0x180）
+  var RUN_ACTIVE = false;     // 当前是否处于一局的有效显示期（含结算）
+  var RUN_DONE = false;       // 已到最后一个判定：封存当前连击/峰值，不读结算动画
+  var RUN_LAST_C = 0;
+  var RUN_LAST_JUDGED = 0;
                        // （以前直接取 max(推算, hook)，推算被一次计数回落清零后
                        //   maxcombo 会跟着往下掉，直播里看着像"没有 miss 却在换计数"）
   function calcCombo(g) {
@@ -4769,6 +4775,7 @@ if (/[?&]noqdiff=1/.test(location.search)) document.documentElement.classList.ad
       // 对局中：显示「离 PB 还差多少」，一旦超过就换成金色 NEW BEST（刷新 PB）
       // 当前分用 SCORE+ 钩子值（0x7B8336）；钩子没值（=0）时安静退回纯 BEST
       var cur = g.score_cur | 0;
+      if (!(g.in_game === true && ((g.justice_crit | 0) + (g.justice | 0) + (g.attack | 0) + (g.miss | 0)) > 0)) cur = 0;
       var playing = !!g.in_game && cur > 0;
       if (playing) {
         var d = cur - bs;
@@ -4786,37 +4793,66 @@ if (/[?&]noqdiff=1/.test(location.search)) document.documentElement.classList.ad
       }
     })();
 
-    // 极限分数（理论最高）：公式 → max_score hook（实测可用）
-    lastTh = (function () {
-      var jcN = g.justice_crit | 0, juN = g.justice | 0;
-      var atN = g.attack | 0, miN = g.miss | 0;
-      var judged = jcN + juN + atN + miN;
-      var nt = noteTotalOf(g), th = 0;
-      var ms = g.max_score | 0;
-      // 公式优先（音符数已按 SCORE− 校准过），钩子只兜底
-      if (nt > 0 && judged <= nt) {
-        th = Math.floor((1.01 * jcN + juN + 0.5 * atN + 1.01 * (nt - judged)) / nt * 1000000);
-        if (th > 1010000) th = 1010000;
-      } else if (ms > 0 && ms <= 1010000) {
-        th = ms;
-      } else {
-        th = 0;   // 都没有：宁可显示 0，也别拿 NaN 去算评级
-      }
-      return th;
-    })();
+    // 评级与 SCORE− 同源：显示的是哪个数，就按哪个数定级。
+    lastTh = scorePair(g).minus;
     lastSnap = s;
     renderScore();
-    // 换曲：清掉上一局的连击状态，否则会看到「COMBO 3 / 446」这种上一局的残留
-    if ((g.music_id | 0) !== LAST_MID) {
-      LAST_MID = g.music_id | 0;
+    // 新一局（不在游玩/结算态、或判定计数回落）清空上一局状态；
+    // 只按 music_id 判断会把同一首歌重开时的 RUN_MAX 留成上一把的数。
+    var judgedNow = (g.justice_crit | 0) + (g.justice | 0) + (g.attack | 0) + (g.miss | 0);
+    if (!inGame || !RUN_ACTIVE) {
+      RUN_ACTIVE = !!inGame;
+      RUN_MAX = 0;
+      RUN_DONE = false;
+      RUN_LAST_C = 0;
+      RUN_HAS_DISP = false;
       _cmb.jc = _cmb.ju = _cmb.at = _cmb.mi = _cmb.combo = _cmb.max = 0;
-      RUN_MAX = 0;                 // 换曲才允许最大连击归零
+    } else if (judgedNow < RUN_LAST_JUDGED) {
+      RUN_MAX = 0;
+      RUN_DONE = false;
+      RUN_LAST_C = 0;
+      RUN_HAS_DISP = false;
+      _cmb.jc = _cmb.ju = _cmb.at = _cmb.mi = _cmb.combo = _cmb.max = 0;
     }
+    RUN_LAST_JUDGED = judgedNow;
+    LAST_MID = g.music_id | 0;
     var calcC = calcCombo(g);
-    // 连击本身可以不靠钩子：判定计数一变就知道这一次是命中还是 MISS
-    var cNow = calcC.combo || (g.combo | 0);
-    RUN_MAX = Math.max(RUN_MAX, calcC.max | 0, g.max_combo | 0);
-    var mcNow = RUN_MAX;
+    var cNow = 0, mcNow = 0;
+    if (typeof g.raw_combo_valid === 'boolean') {
+      // 新插件只转交本局已通过校验的 +0x180，并在终局封存峰值。
+      if (!RUN_DONE) {
+        var rawC = g.combo | 0, rawMc = g.max_combo | 0;
+        var rawOk = g.raw_combo_valid === true && judgedNow > 0 &&
+                    rawC >= 0 && rawC <= judgedNow &&
+                    rawMc >= rawC && rawMc <= judgedNow;
+        if (rawOk) {
+          cNow = rawC;
+          RUN_MAX = Math.max(RUN_MAX | 0, rawC, rawMc);
+          RUN_LAST_C = cNow;
+        }
+        mcNow = RUN_MAX | 0;
+        var ntDone = noteTotalOf(g);
+        if (rawOk && judgedNow > 0 && ntDone > 0 && judgedNow >= ntDone) RUN_DONE = true;
+      } else {
+        cNow = RUN_LAST_C;
+        mcNow = RUN_MAX;
+      }
+    } else {
+      // 旧插件没有有效性字段，保留原来的候选路径。
+      var dispC = g.score_disp_combo | 0;
+      if (dispC > 0 && dispC <= 1010000) {
+        RUN_HAS_DISP = true;
+        if (dispC > RUN_MAX) RUN_MAX = dispC;
+      }
+      if (RUN_HAS_DISP) {
+        cNow = dispC;
+        mcNow = RUN_MAX;
+      } else {
+        cNow = calcC.combo || (g.combo | 0);
+        RUN_MAX = Math.max(RUN_MAX, calcC.max | 0, g.max_combo | 0);
+        mcNow = RUN_MAX;
+      }
+    }
     setDigB($('combo'), cNow, 'sd cmb');
     // 追平最大连击 → 数字放大强调
     $('combo').classList.toggle('full', mcNow > 0 && cNow >= mcNow);
@@ -4870,7 +4906,7 @@ if (/[?&]noqdiff=1/.test(location.search)) document.documentElement.classList.ad
           void art.offsetWidth;
           art.classList.add('pop');
         }
-        art.classList.toggle('hidden', !th && !RANK_IMG);
+        art.classList.toggle('hidden', judged<=0 || (!th && !RANK_IMG));
       }
 
       fitScore();

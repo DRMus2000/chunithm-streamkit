@@ -21,6 +21,8 @@ auth.txt
 cache/
 logs/
 *.log
+# local rollback snapshots made while testing plugin/launcher changes
+backups/
 
 # ---- packaged artifacts ----
 release/

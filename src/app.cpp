@@ -18,6 +18,7 @@ namespace csk {
 static void AppendGameJson(std::string& s, const Snapshot& snap) {
     char buf[64];
     s += "\"in_game\":" + std::string(snap.in_game ? "true" : "false") + ",";
+    s += "\"chart_active\":" + std::string(snap.chart_active ? "true" : "false") + ",";
     s += "\"status\":\"" + json_escape(snap.status) + "\",";
     s += "\"music_id\":" + std::to_string(snap.music_id) + ",";
     s += "\"difficulty\":" + std::to_string(snap.difficulty) + ",";
@@ -25,12 +26,15 @@ static void AppendGameJson(std::string& s, const Snapshot& snap) {
     s += "\"max_score\":" + std::to_string(snap.max_score) + ",";
     s += "\"score_cur\":" + std::to_string(snap.score_cur) + ",";
     s += "\"score_disp_combo\":" + std::to_string(snap.score_disp_combo) + ",";
+    s += "\"score_disp_max\":" + std::to_string(snap.score_disp_max) + ",";
     s += "\"score_disp_extra\":" + std::to_string(snap.score_disp_extra) + ",";
     s += "\"result_score\":" + std::to_string(snap.result_score) + ",";
     s += "\"best_score\":" + std::to_string(snap.best_score) + ",";
     s += "\"account\":\"" + json_escape(AccountKey()) + "\",";
     s += "\"combo\":" + std::to_string(snap.combo) + ",";
     s += "\"max_combo\":" + std::to_string(snap.max_combo) + ",";
+    s += "\"raw_combo_valid\":" + std::string(snap.raw_combo_valid ? "true" : "false") + ",";
+    s += "\"raw_score_valid\":" + std::string(snap.raw_score_valid ? "true" : "false") + ",";
     s += "\"note_total\":" + std::to_string(snap.note_total) + ",";
     s += "\"track\":" + std::to_string(snap.track) + ",";
     s += "\"track_raw\":" + std::to_string(snap.track_raw) + ",";

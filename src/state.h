@@ -86,11 +86,14 @@ struct Snapshot {
     // 分数结构体相邻字段（0x96A427 捕获的 ecx + 0x184/0x188/0x190/0x194）—— 找 SCORE+ 用的探针
     uint32_t score_cur = 0;    // 当前分（SCORE+；读分数结构体 +0x184；0=未知）
     uint32_t score_disp_combo = 0;  // 结构体 +0x180（带脏标记，候选=连击显示值）
+    uint32_t score_disp_max = 0;    // 结构体 +0x18C（本局可达到的最高分 / SCORE−；0=未知）
     uint32_t score_disp_extra = 0;  // 结构体 +0x190（无脏标记）
     uint32_t result_score = 0; // 结算界面写入的最终分（每首一次；0=未知）
     uint32_t best_score = 0;  // 当前所选谱面的历史最佳（选歌界面）
     uint32_t combo = 0;
     uint32_t max_combo = 0;
+    bool raw_combo_valid = false; // 本局 +0x180 读数已通过有效性与单调峰值校验；combo/max_combo 可直接显示
+    bool raw_score_valid = false; // 本局 +0x18C 已通过游玩窗口/判定一致性校验；max_score 可直接显示
     uint32_t note_total = 0;   // 已知谱面音符数；0=未知（由 max_combo 推断）
     uint32_t track = 0;        // 当前第几首（0x6D4744 三份互证；0=未知）
     uint32_t track_raw = 0;    // 最近一次写入的 ax（会跳，仅诊断）
@@ -102,6 +105,7 @@ struct Snapshot {
     uint32_t music_id = 0;
     int difficulty = -1;       // 0..5；-1=未知
     bool in_game = false;
+    bool chart_active = false; // separate from sticky score/judgment counters
     bool demo = false;
     bool profile_ok = false;   // 至少解析出一组可用地址
     std::string status = "idle"; // idle / playing / demo

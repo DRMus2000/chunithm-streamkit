@@ -259,6 +259,15 @@ public:
     }
 
     // 主采样：只读游戏内存并推进事件队列
+    bool ChartActive() {
+        uint32_t value=0;
+        ReadField(fields_[F_PLAY],value);
+        return value!=0;
+    }
+
+    // 曲库给出的本局物量；只用于到终局后封存已采到的原始值，不参与读数计算。
+    void SetExpectedNotes(uint32_t n) { expected_notes_ = n; }
+
     void Sample(Snapshot& snap) {
         snap.profile_ok = AnyOk();
         snap.status = "idle";
@@ -280,6 +289,8 @@ public:
             ReadField(fields_[F_DIFFICULTY], difficulty);
         }
         uint32_t maxScoreHook = 0;
+        uint32_t scoreDispMax = 0;
+        bool rawActive = false;
         if (hook::MaxScoreInstalled()) maxScoreHook = hook::MaxScore();
         // 历史最佳：换曲清空，捕获到非 0 值就粘住（进游玩后游戏会写 0）
         // 没选中歌曲时不采 BEST：那条写入在别处也会动（结算/回放），
@@ -347,6 +358,11 @@ public:
             last_ = CounterSet{};
             combo_ = 0;
             combo_max_ = 0;
+            combo_disp_valid_ = false;
+            combo_disp_max_ = 0;
+            combo_disp_last_ = 0;
+            disp_active_prev_ = false;
+            raw_judged_prev_ = 0;
             ring_head_valid_ = false;
             if (fields_[F_SCORE].use_hook) hook::Reset();
             hook::ResetMaxScore();
@@ -366,6 +382,26 @@ public:
         uint32_t playFlag = 0;
         ReadField(fields_[F_PLAY], playFlag);
         bool playActive = fields_[F_PLAY].ok && playFlag != 0;
+        snap.chart_active = playActive;
+
+        // 分数结构体是游戏长期复用的对象：只有 confirming 游玩标志期间的值才属于本局。
+        // 没有 play_state 的旧配置退回“判定计数非零之后”，绝不从选曲/倒计时对象取值。
+        uint64_t judgedNow = jc + ju + at + mi;
+        // 游玩标志比第一个判定更早置位，此时分数对象里仍是上一局/页面过渡值。
+        // 必须在第一个真实判定出现后才把 +0x180/+0x18C 归给这一局。
+        rawActive = (fields_[F_PLAY].ok ? playActive : judgePlaying) && judgedNow > 0;
+        if (rawActive && (!disp_active_prev_ || judgedNow < raw_judged_prev_)) {
+            // 新的一局：旧的峰值和 +0x180 的读数都作废（同一首歌重开也适用）。
+            combo_disp_valid_ = false;
+            combo_disp_max_ = 0;
+            combo_disp_last_ = 0;
+            combo_ = 0;
+            combo_max_ = 0;
+            score_disp_hold_max_ = 0;
+            raw_done_ = false;
+        }
+        if (rawActive) raw_judged_prev_ = judgedNow;
+        disp_active_prev_ = rawActive;
 
         bool inGame = judgePlaying || score > 0 || playActive;
         // 事件来源决策：ring 模式（且 ring 可用）时不发计数器差值，避免重复
@@ -374,6 +410,11 @@ public:
             if (!had_game_) {
                 had_game_ = true;
                 last_ = CounterSet{jc, ju, at, mi};
+                combo_ = 0;
+                combo_max_ = 0;
+                combo_disp_valid_ = false;
+                combo_disp_max_ = 0;
+                combo_disp_last_ = 0;
                 ring_head_valid_ = false;
             }
             if (!useRingEvents) {
@@ -387,14 +428,13 @@ public:
         snap.fast_jc = fastJC; snap.late_jc = lateJC;
         snap.fast_at = fastAT; snap.late_at = lateAT;
         snap.score = score;
-        // 只接受合理范围，避免 hook 抓到别的结构体字段
-        snap.max_score = (maxScoreHook >= score && maxScoreHook <= 1010000) ? maxScoreHook : 0;
         // SCORE+（0x6E09DA：mov [ecx+0x24C], edx），范围校验同上
         // SCORE+：分数结构体基址由 max_score stub 捕获，当前分是紧挨着的 +0x184。
         // （0x96A493 处写入前会 cmp 旧值、变了才写并置脏标记 +0x196 —— 这就是 HUD 那个数。）
         uint32_t curHook = 0;
         // 主来源：0x7B8336 那条 mov [ebx+0xF4],eax（CE 实测 = HUD 分数，Count 5581）
-        if (hook::ScoreCurInstalled()) {
+        // 该拷贝函数也被非游玩 UI 调用；只有游玩中或结算保留判定时才接收它的值。
+        if (hook::ScoreCurInstalled() && (rawActive || judgePlaying)) {
             uint32_t v = hook::ScoreCur();
             if (v <= 1010000) curHook = v;
         }
@@ -406,14 +446,41 @@ public:
                           SafeRead(scoreBase + hook::kScoreBaseOffMax, &vMax, 4) &&
                           SafeRead(scoreBase + hook::kScoreBaseOffExtra, &vExtra, 4);
             if (readOk) {
-                snap.score_disp_combo = (vCombo <= 1010000) ? vCombo : 0;
-                snap.score_disp_extra = (vExtra <= 1010000) ? vExtra : 0;
-                // 当前分不可能超过同一结构体里的理论最高分（+0x18C，已验证过）
-                // 兜底：只在 hook 这一版完全没装时才用结构体 +0x184。
-                // （hook 有值时绝不能用：离开对局我们刚把 hook 值清零，这个持久对象里还留着上一首的分，
-                //   兜底会把它又填回来。）
-                if (!hook::ScoreCurInstalled() && vCur <= 1010000 && (vMax == 0 || vMax > 1010000 || vCur <= vMax)) curHook = vCur;
-                if (inGame && (vCur != last_disp_ || vMax != last_disp_max_)) {
+                // 这些字段在选曲/ARE YOU READY/结算动画里是模板值或上一次的值：9999/99999/
+                // 1010000，甚至从 1010000 按动画步长减到 0。只在真实游玩窗口内解释它们。
+                snap.score_disp_extra = (rawActive && !raw_done_ && vExtra <= 1010000) ? vExtra : 0;
+                if (rawActive && !raw_done_) {
+                    // +0x180 是当前连击，必须满足 0 <= combo <= 已判定音符总数。
+                    // 不在范围内就保留上次有效值，不用它刷新峰值，也不让推断值混进来。
+                    if ((uint64_t)vCombo <= judgedNow) {
+                        combo_disp_valid_ = true;
+                        combo_disp_last_ = vCombo;
+                        if (vCombo > combo_disp_max_) combo_disp_max_ = vCombo;
+                    }
+                    // +0x18C 是游戏的 SCORE−。开局尚未判定时只能是 1010000；
+                    // 一旦已有非 JC，就不可能仍是 1010000。结合游玩窗口拒绝过渡帧。
+                    bool maxOk = vMax > 0 && vMax <= 1010000;
+                    if (judgedNow == 0) {
+                        maxOk = (vMax == 1010000);
+                    } else if ((ju + at + mi) > 0) {
+                        maxOk = maxOk && vMax < 1010000;
+                    }
+                    if (maxOk) {
+                        scoreDispMax = vMax;
+                        score_disp_hold_max_ = vMax;
+                    }
+                }
+                if (rawActive) {
+                    snap.score_disp_combo = combo_disp_last_;
+                    scoreDispMax = score_disp_hold_max_;
+                }
+                snap.score_disp_max = scoreDispMax;
+                // +0x184 兜底只在完全没有 SCORE+ 钩子时启用；同样必须是真实游玩窗口。
+                if (rawActive && !raw_done_ && !hook::ScoreCurInstalled() && vCur <= 1010000 &&
+                    (vMax == 0 || vMax > 1010000 || vCur <= vMax)) {
+                    curHook = vCur;
+                }
+                if (rawActive && !raw_done_ && (vCur != last_disp_ || vMax != last_disp_max_)) {
                     last_disp_ = vCur;
                     last_disp_max_ = vMax;
                     L().Debug("score disp: combo=%u cur=%u max=%u extra=%u (base %08X)",
@@ -421,7 +488,21 @@ public:
                 }
             }
         }
+        // 这一帧已经采纳终局读数；从下一帧起封存，结算动画里的倒计时不再改写名片。
+        if (rawActive && !raw_done_ && expected_notes_ > 0 && judgedNow >= expected_notes_) {
+            raw_done_ = true;
+        }
+        snap.raw_score_valid = rawActive && scoreDispMax > 0;
         snap.score_cur = (curHook <= 1010000) ? curHook : 0;
+        // 游玩中直接以结构体 +0x18C 为准（它和游戏 SCORE− 同步）；离开谱面后轮到
+        // max_score 钩子保留结算值。两者都受游玩/判定生命周期约束，不把旧对象当本局。
+        if (rawActive) {
+            snap.max_score = scoreDispMax;
+        } else if (judgePlaying && maxScoreHook > 0 && maxScoreHook <= 1010000) {
+            snap.max_score = maxScoreHook;
+        } else {
+            snap.max_score = 0;
+        }
         // 曲目进度（第几首）：0x6D4744 被多个对象共用 —— 先采数据，锁调用点。
         if (hook::TrackInstalled()) {
             snap.track_v0 = hook::TrackV0();
@@ -451,8 +532,14 @@ public:
         uint32_t resHook = hook::ResultScoreInstalled() ? hook::ResultScore() : 0;
         snap.result_score = (resHook <= 1010000) ? resHook : 0;
         snap.best_score = best_sticky_;
+        // 只用本局已验证的 +0x180 读数；在有效采样之间保持最后一个有效值。
+        // 从未验证成功时给 0（游玩标志已确认），不让差值推算冒充权威连击。
+        if (rawActive || combo_disp_valid_) combo_ = combo_disp_last_;
+        snap.raw_combo_valid = combo_disp_valid_;
         snap.combo = combo_;
-        snap.max_combo = (maxCombo > combo_max_) ? maxCombo : combo_max_;
+        snap.max_combo = (rawActive || combo_disp_valid_)
+            ? combo_disp_max_
+            : ((maxCombo > combo_max_) ? maxCombo : combo_max_);
         snap.note_total = noteTotal;
         snap.music_id = musicId;
         snap.difficulty = difficulty;
@@ -635,6 +722,14 @@ private:
     CounterSet last_;
     uint32_t combo_ = 0;       // 由判定差值推断的当前 combo
     uint32_t combo_max_ = 0;   // 推断出的最大 combo
+    bool combo_disp_valid_ = false;    // 已从分数结构体 +0x180 读到过本局连击
+    uint32_t combo_disp_max_ = 0;      // 本局 game.combo 的最大值
+    uint32_t combo_disp_last_ = 0;     // 本局最后一次通过校验的 +0x180 读数
+    uint32_t score_disp_hold_max_ = 0; // 已采纳的 +0x18C；无效过渡采样不清空它
+    uint32_t expected_notes_ = 0;      // 曲库物量（仅用于判定终局封存）
+    bool raw_done_ = false;            // 本局原始连击/极限分已到终局，冻结最后有效值
+    bool disp_active_prev_ = false;    // 上一采样是否在有效游玩窗口（检测新局上升沿）
+    uint64_t raw_judged_prev_ = 0;     // 上一采样已判定数（检测同曲重开）
     uint32_t best_music_id_ = 0;
     uint32_t best_sticky_ = 0;
     bool best_confirmed_ = false;   // 本首歌是否已拿到过合法 BEST（防止脏值把 0 也粘住）

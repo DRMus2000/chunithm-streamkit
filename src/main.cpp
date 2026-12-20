@@ -64,6 +64,7 @@ static std::string PlaysLogFile() { return g_webRoot + "\\plays_log" + PlaysSuff
 
 #include "hook.h"
 #include "flow.h"
+#include "mascot_live.h"
 #include "sigscan.h"
 #include "state.h"
 #include "util.h"
@@ -223,7 +224,7 @@ static void WorkerThread() {
     App& app = App::Get();
     // 版本号带构建时间戳（build_zig.cmd 每次生成 build_stamp.h）：
     // 装完到底跑的是哪一次编译，看界面「插件版本」或日志 plugin build 就知道
-    app.version = std::string("0.3.3");   // /select 只写 +0x94（让游戏自己走换曲流程），mirror=1 才同步 +0x60
+    app.version = std::string("0.4.10");
     L().Info("plugin build: %s", app.version.c_str());
     std::string dllDir = DllDir();
     BootTrace(("dllDir=" + dllDir).c_str());
@@ -233,8 +234,8 @@ static void WorkerThread() {
     // 配置定位顺序（尽量别往游戏目录写东西）：
     //   1) %CSK_INI%             —— 启动器拉起游戏时注入，指到 <启动器>\data\plugin-cfg\chunithm_streamkit.ini
     //   2) %LOCALAPPDATA%\ChunithmStreamkit\plugin-cfg\chunithm_streamkit.ini —— 没走启动器启动时兜底
-    //   3) <bin>\chunithm_streamkit\chunithm_streamkit.ini —— 老布局（目录联接）
-    //   4) <bin>\chunithm_streamkit.ini                    —— 更老的单文件布局
+    //   3) 与游戏目录并列的便携版启动器（直接双击 start.bat）
+    //   4) <bin>\chunithm_streamkit\chunithm_streamkit.ini 或 <bin>\chunithm_streamkit.ini
     Ini ini;
     std::string iniPath;
     {
@@ -251,6 +252,12 @@ static void WorkerThread() {
                     "\\ChunithmStreamkit\\plugin-cfg\\chunithm_streamkit.ini";
                 if (ini.Load(p)) iniPath = p;
             }
+        }
+        if (iniPath.empty()) {
+            const auto portable = DirOf(DirOf(dllDir)) + "\\ChunithmStreamkit";
+            const auto p = portable + "\\data\\plugin-cfg\\chunithm_streamkit.ini";
+            if (GetFileAttributesA((portable + "\\portable.txt").c_str()) != INVALID_FILE_ATTRIBUTES && ini.Load(p))
+                iniPath = p;
         }
         if (iniPath.empty()) {
             std::string old1 = dllDir + "\\chunithm_streamkit\\chunithm_streamkit.ini";
@@ -693,6 +700,8 @@ static void WorkerThread() {
     bool playResultDone = false;   // 本局已按结算分记过账（退出时不再重复记）
     uint32_t lastResultScore = 0;   // 上一次看到的结算分（0 = 还没到结算）
     uint32_t prevMusicId = 0;
+    mascot::Live liveMascot;
+    if (!demo) liveMascot.open(dllDir);
     Snapshot local;
     while (!g_stop.load()) {
         if (wantJudgeProbe) hook::DrainJudgeProbe();
@@ -756,6 +765,7 @@ static void WorkerThread() {
             QueryPerformanceFrequency(&freq);
             QueryPerformanceCounter(&t0);
             profile.Sample(local);
+            liveMascot.update(local);
             if (flow) {
                 // 对局中流程对象不存在：停止扫描，只做读取
                 flow->SetPaused(local.in_game);
@@ -772,6 +782,7 @@ static void WorkerThread() {
                     if (d >= 0 && d < 6 && si->notes[d]) local.note_total = si->notes[d];
                 }
             }
+            profile.SetExpectedNotes(local.note_total);
             // 进入游玩：标记对应点歌为「正在游玩」；回到选歌：移除该点歌
             if (app.request_enabled) {
                 if (local.in_game) {
@@ -899,7 +910,16 @@ static void WorkerThread() {
         // 非对局时降低采样频率：选歌/菜单阶段没必要 30Hz 读内存
         DWORD sleepMs = prevInGame ? (DWORD)pollMs
                                    : (DWORD)(pollMs > 100 ? pollMs : 100);
-        Sleep(sleepMs);
+        // Check only the chart-start flag during the existing idle wait. Avoid
+        // quantizing the intro to the 100 ms menu sampling interval.
+        if (!demo && liveMascot.ready && liveMascot.enabled && !prevInGame && app.scoreboard.load()) {
+            const auto until=GetTickCount64()+sleepMs;
+            do {
+                Sleep(7);
+                if (profile.ChartActive()) break;
+                liveMascot.clock.edgeSample=mascot::nowMs();
+            } while (!g_stop.load() && GetTickCount64()<until);
+        } else Sleep(sleepMs);
     }
 
     if (flow) flow->Stop();
@@ -925,7 +945,7 @@ extern "C" __declspec(dllexport) void InitializeASI() {
 }
 
 extern "C" __declspec(dllexport) const char* GetCSKVersion() {
-    return "chunithm-streamkit 1.0.7";
+    return "chunithm-streamkit 0.4.10";
 }
 
 BOOL APIENTRY DllMain(HMODULE h, DWORD reason, LPVOID) {

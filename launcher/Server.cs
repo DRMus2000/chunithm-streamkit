@@ -1417,7 +1417,8 @@ namespace StreamKit.Launcher
         private void Route(HttpListenerContext ctx, string route, string method)
         {
             // 会联网/写盘的接口必须带令牌：挡住本机其它程序和网页的跨站请求
-            if (route.StartsWith("score/", StringComparison.Ordinal))
+            if (route.StartsWith("score/", StringComparison.Ordinal) ||
+                ((route == "mascot/skin" || route == "mascot/readout") && method != "GET"))
             {
                 var tok = ctx.Request.Headers["X-CSK-Token"];
                 if (!string.Equals(tok, ApiToken, StringComparison.Ordinal))
@@ -1439,6 +1440,53 @@ namespace StreamKit.Launcher
                 case "display": Display(ctx, method); return;
                 case "baseline": BaselineEndpoint(ctx, method); return;
                 case "fx": FxEndpoint(ctx, method); return;
+                case "mascot/patch":
+                {
+                    if (method == "GET") { TryJson(ctx, 200, FxTrim.NativePatchStatus()); return; }
+                    if (method != "POST") { TryJson(ctx, 405, new JsonObject { ["ok"] = false }); return; }
+                    ReadBody(ctx, body =>
+                    {
+                        try
+                        {
+                            var enabled = body?["enabled"]?.GetValue<bool>() ?? false;
+                            var result = FxTrim.NativePatch(enabled);
+                            result["ok"] = true;
+                            TryJson(ctx, 200, result);
+                        }
+                        catch (Exception e) { TryJson(ctx, 400, new JsonObject { ["ok"] = false, ["error"] = e.Message }); }
+                    });
+                    return;
+                }
+                case "mascot/skin":
+                    void SkinRequest(JsonObject body)
+                    {
+                        try
+                        {
+                            var result = method == "GET" ? FxTrim.NativeSkin() :
+                                FxTrim.NativeSkin(body?["skin"]?.ToString() ?? "", body?["beats"]?.GetValue<int>() ?? 0);
+                            TryJson(ctx, 200, result);
+                        }
+                        catch (Exception e) { TryJson(ctx, 400, new JsonObject { ["ok"] = false, ["error"] = e.Message }); }
+                    }
+                    if (method == "GET") SkinRequest(null);
+                    else if (method == "POST") ReadBody(ctx, SkinRequest);
+                    else TryJson(ctx, 405, new JsonObject { ["ok"] = false });
+                    return;
+                case "mascot/readout":
+                    void ReadoutRequest(JsonObject body)
+                    {
+                        try
+                        {
+                            var result = method == "GET" ? FxTrim.NativeReadout() :
+                                FxTrim.NativeReadout(body?["enabled"]?.GetValue<bool>() ?? false);
+                            TryJson(ctx, 200, result);
+                        }
+                        catch (Exception e) { TryJson(ctx, 400, new JsonObject { ["ok"] = false, ["error"] = e.Message }); }
+                    }
+                    if (method == "GET") ReadoutRequest(null);
+                    else if (method == "POST") ReadBody(ctx, ReadoutRequest);
+                    else TryJson(ctx, 405, new JsonObject { ["ok"] = false });
+                    return;
                 case "baseline/restore": BaselineEndpoint(ctx, method); return;
                 case "patch": Patch(ctx, method); return;
                 case "segatools": Segatools(ctx, method); return;
@@ -4792,7 +4840,7 @@ namespace StreamKit.Launcher
         }
 
         /// <summary>原版基准：GET 列出（含是否已抓、来源、时间）；POST {name} 或 {all:true} 还原。</summary>
-        /// <summary>特效精简：GET 状态；POST {action: notes-off|notes-on|stage-off|stage-on}。</summary>
+        /// <summary>特效精简和原版企鹅：GET 状态；POST {action: notes/stage/avatar/common-avatar + -off/-on}。</summary>
         private void FxEndpoint(HttpListenerContext ctx, string method)
         {
             if (method == "GET")
@@ -4805,7 +4853,7 @@ namespace StreamKit.Launcher
                 var act = body?["action"]?.ToString() ?? "";
                 if (Paths.GameRunning)
                 {
-                    TryJson(ctx, 409, new JsonObject { ["ok"] = false, ["error"] = "游戏正在运行，先关掉游戏再改特效" });
+                    TryJson(ctx, 409, new JsonObject { ["ok"] = false, ["error"] = "请先退出游戏再修改显示设置" });
                     return;
                 }
                 string err = null;
@@ -4818,6 +4866,14 @@ namespace StreamKit.Launcher
                         case "notes-on": ok = FxTrim.EnableNotes(out err); break;
                         case "stage-off": ok = FxTrim.DisableStage(out err); break;
                         case "stage-on": ok = FxTrim.EnableStage(out err); break;
+                        case "avatar-off": case "avatar-on":
+                            FxTrim.SetAvatarHidden(FxTrim.PlayingAvatar, act == "avatar-off");
+                            ok = true;
+                            break;
+                        case "common-avatar-off": case "common-avatar-on":
+                            FxTrim.SetAvatarHidden(FxTrim.CommonAvatar, act == "common-avatar-off");
+                            ok = true;
+                            break;
                         default: ok = false; err = "未知动作：" + act; break;
                     }
                 }

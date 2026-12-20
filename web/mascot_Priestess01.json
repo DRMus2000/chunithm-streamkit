@@ -2,7 +2,7 @@
  "frames": 8,
  "w": 480,
  "h": 480,
- "sheet": "mascot_act05.webp",
+ "sheet": "mascot_Priestess01.webp",
  "durations": [
   100,
   100,
@@ -13,7 +13,7 @@
   100,
   100
  ],
- "source": "amiya2[63-70]",
+ "source": "presia[1-8]",
  "mode": "gif",
  "loopBeats": 2.0,
  "naturalMul": 1.0

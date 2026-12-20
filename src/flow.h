@@ -40,7 +40,8 @@ inline uintptr_t ScanFlowObject(uintptr_t vptr) {
     const uint32_t want = (uint32_t)vptr;
     std::vector<uint8_t> buf(1 << 20);
     uintptr_t cur = 0x10000;
-    while (cur < 0x7FFF0000) {
+    // 32 位 LAA 进程的私有堆可越过 2GB，必须扫完整 4GB 用户空间。
+    while (cur < 0xFFFF0000) {
         MEMORY_BASIC_INFORMATION mbi{};
         if (!VirtualQuery((LPCVOID)cur, &mbi, sizeof(mbi))) break;
         uintptr_t base = (uintptr_t)mbi.BaseAddress;

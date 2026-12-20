@@ -120,7 +120,7 @@ ChunithmStreamkit-2.0.0\
 | 主叠层 | `/web/index.html` | **586 × 1090** |
 | 弹幕栏 | `/web/chat.html` | 452 × 210 |
 | 手机页 | `/web/mobile.html` | 390 × 844（不进 OBS） |
-| 小人 | `/web/mascot.html?skin=act01` | 素材尺寸 × 缩放（默认 192×192） |
+| 小人 | `/web/mascot.html?skin=Priestess01` | 素材尺寸 × 缩放（默认 192×192） |
 
 > 叠层按 **1:1** 设计：`1:1` 时字号、间距和你在 OBS 里看到的完全一致。
 > 尺寸不对会出现留白或裁切，别用「适应窗口」拉伸。

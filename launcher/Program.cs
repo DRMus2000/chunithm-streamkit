@@ -74,6 +74,12 @@ namespace StreamKit.Launcher
                 catch (Exception ex)
                 {
                     Log.Write("fatal: " + ex);
+                    if (options.Headless)
+                    {
+                        Environment.ExitCode = 1;
+                        try { Console.Error.WriteLine(ex); } catch (System.IO.IOException) { }
+                        return;
+                    }
                     MessageBox.Show("启动器没能起来：\n\n" + ex.Message,
                         "Chunithm Streamkit", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }

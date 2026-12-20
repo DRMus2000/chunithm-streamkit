@@ -1,51 +1,51 @@
 [
  {
-  "name": "act01",
+  "name": "Priestess01",
   "frames": 8,
   "w": 480,
   "h": 480,
   "loopBeats": 2.0,
-  "sheet": "mascot_act01.webp"
+  "sheet": "mascot_Priestess01.webp"
  },
  {
-  "name": "act02",
+  "name": "Priestess02",
   "frames": 8,
   "w": 480,
   "h": 480,
   "loopBeats": 2.0,
-  "sheet": "mascot_act02.webp"
+  "sheet": "mascot_Priestess02.webp"
  },
  {
-  "name": "act03",
+  "name": "Priestess03",
   "frames": 8,
   "w": 480,
   "h": 480,
   "loopBeats": 2.0,
-  "sheet": "mascot_act03.webp"
+  "sheet": "mascot_Priestess03.webp"
  },
  {
-  "name": "act04",
+  "name": "Priestess04",
   "frames": 8,
   "w": 480,
   "h": 480,
   "loopBeats": 2.0,
-  "sheet": "mascot_act04.webp"
+  "sheet": "mascot_Priestess04.webp"
  },
  {
-  "name": "act05",
+  "name": "amiya01",
   "frames": 8,
   "w": 480,
   "h": 480,
   "loopBeats": 2.0,
-  "sheet": "mascot_act05.webp"
+  "sheet": "mascot_amiya01.webp"
  },
  {
-  "name": "act06",
+  "name": "amiya02",
   "frames": 8,
   "w": 250,
   "h": 250,
   "loopBeats": 2,
-  "sheet": "mascot_act06.webp"
+  "sheet": "mascot_amiya02.webp"
  },
  {
   "name": "alice",

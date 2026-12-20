@@ -699,7 +699,7 @@ void HttpServer::ServeResponse(SOCKET s, const std::string& path, const std::str
             if (want) {
                 std::vector<uint8_t> buf(1 << 20);
                 uintptr_t cur = 0x10000;
-                while (cur < 0x7FFF0000 && owners.size() < 24) {
+                while (cur < 0xFFFF0000 && owners.size() < 24) {
                     MEMORY_BASIC_INFORMATION mbi{};
                     if (!VirtualQuery((LPCVOID)cur, &mbi, sizeof(mbi))) break;
                     uintptr_t base = (uintptr_t)mbi.BaseAddress;

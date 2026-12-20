@@ -289,17 +289,7 @@
       if (bad) {
         // 版本号不一致，或者磁盘上的 asi 跟包里那份不是同一个 → 都值得点一下重装
         bad.hidden = !(d.version_mismatch || d.asi_matches_package === false);
-        if (d.version_mismatch && !bad.dataset.csk) {
-          bad.dataset.csk = '1';
-          bad.onclick = function () {
-            bad.textContent = '正在更新…';
-            postJson('/api/plugin/install', { force: true }).then(function (r) {
-              bad.textContent = r && r.ok ? '已更新 · 重开游戏后生效' : ('更新失败：' + ((r && r.error) || '未知'));
-              loadPluginConfig(); refreshDoctor();
-              setTimeout(function () { bad.hidden = true; }, 4000);
-            }).catch(function () { bad.textContent = '更新失败 · 看日志'; });
-          };
-        }
+        bad.onclick = installPlugin;
       }
     }
 
@@ -1481,7 +1471,7 @@
      以前这里是一个 sprite 缩略图（只显示第一帧、下半截被裁），没有缩放/拖动。
      现在直接嵌 /web/mascot.html（和 OBS 里同一个页面），再套 makePannable：
      适应 / 1:1 / ✥拖动 / 复制 / 刷新 全都有，画布按框宽铺满并居中。 */
-  var MASCOT = { skin: 'act01', w: 480, h: 480, scale: 0.4 };
+  var MASCOT = { skin: 'Priestess01', w: 480, h: 480, scale: 0.4 };
   var MASCOT_SCALE = 1;
 
   function mascotSrc() {
@@ -3086,6 +3076,21 @@
   window.__cskAudit = function () {
     var cfg = PLUGIN_CFG;
     var out = { ready: !!(cfg && (cfg.values || cfg.sections)), mappings: [], locks: [], failures: [] };
+    function checkAvatar(key, action) {
+      var button = document.querySelector('#pg-mascot #avatarCard [data-avatar="' + key + '"] button');
+      var state = FX_ST && FX_ST[key];
+      return !!button && (state && typeof state.hidden === 'boolean'
+        ? button.dataset.fx === action + (state.hidden ? '-on' : '-off') : button.disabled);
+    }
+    out.avatarControl = checkAvatar('avatar', 'avatar');
+    out.skinApply = !!document.querySelector('#pg-mascot #avatarCard #applyNativeSkin');
+    out.nativePatchControl = !!document.querySelector('#pg-mascot #avatarCard #nativePatchToggle');
+    out.commonAvatarControl = checkAvatar('commonAvatar', 'common-avatar');
+    out.nativeAvatarProtected = ['avatar', 'commonAvatar'].every(function (key) {
+      if (!FX_ST || !FX_ST[key] || !FX_ST[key].native) return true;
+      var b = document.querySelector('#avatarCard [data-avatar="' + key + '"] button');
+      return !!b && b.disabled && !b.hasAttribute('data-fx');
+    });
     if (!out.ready) return out;
 
     function swEl(sel) {
@@ -5343,11 +5348,170 @@
       '<div id="fxBody"><div class="hint">读取中…</div></div>' +
       '<div class="hint" id="fxNote">关掉的特效文件会原样留在游戏目录的 DISABLED 文件夹里，随时可还原；改完重启游戏生效。</div>';
     sec.appendChild(box);
-    wireFxActions();
+    wireFxActions(box);
     return box;
+  }
+  var avatarRows = [
+    { key: 'avatar', action: 'avatar', title: '打歌时的企鹅', desc: '控制歌曲游玩画面左下角的企鹅、服装、底座和火焰特效。角色立绘和技能图标照常显示。' },
+    { key: 'commonAvatar', action: 'common-avatar', title: '结算、地图等界面的企鹅', desc: '统一控制成绩结算、地图选择、续关和游戏结束时共用的企鹅。这些场景会一起改变。' }
+  ];
+  function initSkinApply(box) {
+    var btn = box.querySelector('#applyNativeSkin');
+    var info = box.querySelector('#nativeSkinInfo');
+    var patchBtn = box.querySelector('#nativePatchToggle');
+    var patchState = box.querySelector('#nativePatchState');
+    var patchInfo = box.querySelector('#nativePatchInfo');
+    var bpmSw = box.querySelector('#bpmReadoutToggle');
+    var bpmState = box.querySelector('#bpmReadoutState');
+    function paintReadout(r) {
+      if (!r || !r.ok) {
+        bpmSw.classList.remove('on');
+        bpmSw.setAttribute('aria-checked', 'false');
+        bpmSw.dataset.unavailable = '1';
+        bpmSw.style.pointerEvents = 'none';
+        bpmSw.style.opacity = '.45';
+        bpmState.textContent = '不可用';
+        bpmSw.title = (r && r.error) || '读取 BPM 测试条状态失败';
+        return;
+      }
+      var on = !!r.enabled;
+      bpmSw.classList.toggle('on', on);
+      bpmSw.setAttribute('aria-checked', on ? 'true' : 'false');
+      delete bpmSw.dataset.unavailable;
+      bpmSw.style.pointerEvents = '';
+      bpmSw.style.opacity = '';
+      bpmSw.title = 'mascot.debug = ' + (on ? '1' : '0');
+      bpmState.textContent = on ? '已开启' : '已关闭';
+    }
+    function toggleReadout() {
+      if (bpmSw.dataset.unavailable) return;
+      var next = !bpmSw.classList.contains('on');
+      bpmSw.style.pointerEvents = 'none';
+      postJson('/api/mascot/readout', { enabled: next }).then(function (r) {
+        if (!r.ok) { paintReadout(null); return toastMessage(r.error || '未能保存 BPM 测试条设置'); }
+        paintReadout(r);
+        toastMessage(next ? '已开启 BPM 测试条：打歌时显示' : '已关闭 BPM 测试条');
+      }).catch(function () { toastMessage('无法连接启动器'); }).finally(function () {
+        if (!bpmSw.dataset.unavailable) bpmSw.style.pointerEvents = '';
+      });
+    }
+    bpmSw.onclick = toggleReadout;
+    bpmSw.onkeydown = function (e) {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleReadout(); }
+    };
+    getJson('/api/mascot/readout').then(paintReadout).catch(function () { paintReadout(null); });
+    function paintPatch(r) {
+      if (!r || r.available === false) {
+        patchState.textContent = '不可用';
+        patchInfo.textContent = (r && r.message) || '启动器缺少原生小人补丁资源。';
+        patchBtn.disabled = true; patchBtn.textContent = '不可用'; return;
+      }
+      patchState.textContent = r.message;
+      patchInfo.textContent = r.enabled ? '已替换原版企鹅，可在打歌界面切换皮肤。' : '启用后替换打歌与公共界面的原版企鹅；关闭后恢复原版资源。';
+      patchBtn.disabled = false;
+      patchBtn.textContent = r.enabled ? '关闭' : '启用';
+    }
+    getJson('/api/mascot/patch').then(paintPatch).catch(function () { paintPatch(null); });
+    patchBtn.onclick = function () {
+      patchBtn.disabled = true;
+      getJson('/api/mascot/patch').then(function (s) {
+        var next = !(s && s.enabled);
+        cskConfirm({
+          title: next ? '启用原生小人补丁' : '关闭原生小人补丁', okLabel: next ? '启用' : '关闭',
+          cancelLabel: '先不动', sections: [{ t: '会做什么', html: next
+            ? '备份并替换游戏中的界面资源，启用游戏内高清小人。游戏需要先退出，修改后重新启动生效。'
+            : '恢复原版界面资源并移除补丁贴图。原版企鹅会重新出现，启动器会保留皮肤设置。' }]
+        }).then(function (go) {
+          if (!go) { patchBtn.disabled = false; return; }
+          postJson('/api/mascot/patch', { enabled: next }).then(function (r) {
+            if (!r.ok) toastMessage(r.error || '操作失败');
+            else { paintPatch(r); toastMessage(next ? '已启用原生小人补丁' : '已关闭原生小人补丁'); }
+            refreshDoctor();
+          }).catch(function () { toastMessage('无法连接启动器'); });
+        });
+      }).catch(function () { patchBtn.disabled = false; toastMessage('读取补丁状态失败'); });
+    };
+    function paint(r) {
+      if (!r || !r.ok) { info.textContent = (r && r.error) || '未读取到游戏皮肤'; return; }
+      info.textContent = '游戏设置：' + r.skin + ' · ' + (+r.beats ? r.beats + ' 拍' : '自动拍数') +
+        '。应用上方预览的皮肤和下方循环拍数，留空使用素材默认值。无需重启游戏。';
+    }
+    getJson('/api/mascot/skin').then(paint).catch(function () { paint(null); });
+    btn.onclick = function () {
+      var loop = document.getElementById('mLoopBeats');
+      var beats = loop && loop.value ? Number(loop.value) : 0;
+      if (!Number.isInteger(beats) || beats < 0 || beats > 16) return toastMessage('请填写 1 至 16 的整数拍数，或留空');
+      var skin = (window.__cskMascot || MASCOT).skin;
+      btn.disabled = true;
+      postJson('/api/mascot/skin', { skin: skin, beats: beats }).then(function (r) {
+        if (!r.ok) return toastMessage(r.error || '未能保存游戏皮肤');
+        paint(r); toastMessage('已保存游戏皮肤：' + r.skin);
+      }).catch(function () { toastMessage('无法连接启动器'); }).finally(function () { btn.disabled = false; });
+    };
+  }
+  function paintAvatarInfo(f) {
+    var row = document.getElementById('mMascot');
+    var cols = row && row.closest('.cols');
+    if (!cols) return;
+    var box = document.getElementById('avatarCard');
+    if (!box) {
+      box = document.createElement('div');
+      box.className = 'card';
+      box.id = 'avatarCard';
+      box.style.marginTop = '10px';
+      box.innerHTML = '<div class="card-h">游戏内显示</div>' +
+        '<div class="srow" id="nativePatchRow"><div class="t"><div class="n">原生小人补丁 ' +
+        '<span class="hint" id="nativePatchState" aria-live="polite">读取中…</span></div>' +
+        '<div class="d" id="nativePatchInfo">启用后替换打歌与公共界面的原版企鹅；关闭后恢复原版资源。</div></div>' +
+        '<button type="button" class="sm ghost" id="nativePatchToggle">读取中</button></div>' +
+        '<div class="srow" id="nativeSkinRow"><div class="t"><div class="n">游戏内小人 · 高清</div>' +
+        '<div class="d" id="nativeSkinInfo" aria-live="polite">读取中…</div></div>' +
+        '<button type="button" class="pri sm" id="applyNativeSkin">应用到游戏</button></div>' + avatarRows.map(function (item) {
+        return '<div class="srow" data-avatar="' + item.key + '"><div class="t"><div class="n">' + item.title +
+          ' <span class="hint" aria-live="polite"></span></div><div class="d">' + item.desc + '</div></div>' +
+          '<button type="button" class="sm ghost"></button></div>';
+      }).join('') + '<div class="srow" id="bpmReadoutRow"><div class="t"><div class="n">BPM 测试条 ' +
+        '<span class="hint" id="bpmReadoutState" aria-live="polite">读取中…</span></div>' +
+        '<div class="d">只在有定制小人的打歌过程中显示实时 BPM 与当前帧；结算、续关和菜单自动回到默认循环，不进入 OBS 的网页源。</div></div>' +
+        '<div class="sw" id="bpmReadoutToggle" role="switch" tabindex="0" aria-label="BPM 测试条" aria-checked="false"></div></div>' +
+        '<div class="hint">切换游戏皮肤需要插件 0.4.0；BPM 测试条需要 0.4.8。原版企鹅开关仅在使用原版资源时可用，不影响 OBS。</div>';
+      cols.before(box);
+      initSkinApply(box);
+      wireFxActions(box);
+    }
+    var liveCustom = !!(f && f.avatar && f.avatar.native === 'live');
+    var np = f && f.nativePatch; box.querySelector('#nativePatchRow').hidden = !np || np.available === false;
+    box.querySelector('#nativeSkinRow').hidden = !liveCustom;
+    box.querySelector('#bpmReadoutRow').hidden = !liveCustom;
+    avatarRows.forEach(function (item) {
+      var line = box.querySelector('[data-avatar="' + item.key + '"]');
+      var a = f && f[item.key];
+      var known = a && typeof a.hidden === 'boolean';
+      var button = line.querySelector('button');
+      if (a && a.native) {
+        line.querySelector('.hint').textContent = '已替换为自定义小人';
+        line.querySelector('.d').textContent = a.native === 'live'
+          ? '打歌时按谱面 BPM 律动。AUD 表示使用游戏播放计数，EST 表示暂用估算时间。'
+          : a.native === 'public' ? '结算、地图、续关等界面使用同一皮肤，按素材原速循环。'
+          : '当前使用高清小人自然循环。原版企鹅开关仅适用于原版资源。';
+        button.disabled = true;
+        button.removeAttribute('data-fx');
+        button.removeAttribute('aria-label');
+        button.textContent = '自定义';
+        return;
+      }
+      line.querySelector('.hint').textContent = known ? (a.hidden ? '已隐藏' : '显示中') : '不可用';
+      line.querySelector('.d').textContent = known ? item.desc : (a && a.error) || (f && f.error) || '无法读取企鹅资源，请检查游戏目录。';
+      button.disabled = !known;
+      button.textContent = known && a.hidden ? '还原企鹅' : '隐藏企鹅';
+      button.setAttribute('aria-label', button.textContent + '：' + item.title);
+      if (known) button.dataset.fx = item.action + (a.hidden ? '-on' : '-off');
+      else button.removeAttribute('data-fx');
+    });
   }
   function paintFxInfo(f) {
     FX_ST = f;
+    paintAvatarInfo(f);
     if (!ensureFxCard()) return;
     var body = document.getElementById('fxBody');
     if (!body) return;
@@ -5379,9 +5543,17 @@
       '</div><div class="dd">' + esc(sDesc) + '</div><div class="dd">' + esc(sSrc) + '</div></div>';
   }
   function loadFxInfo() {
-    return getJson('/api/fx').then(function (f) { paintFxInfo(f); }).catch(function () {});
+    return getJson('/api/fx').then(paintFxInfo).catch(function () { paintFxInfo(null); });
   }
   var FX_CONFIRM = {
+    'avatar-off': { title: '隐藏打歌企鹅', ok: '隐藏', done: '已隐藏打歌企鹅', sec: [
+      { t: '显示范围', html: '打歌时隐藏左下角的企鹅、底座和特效。结算和地图等界面保持当前设置。' } ] },
+    'common-avatar-off': { title: '隐藏结算、地图等界面的企鹅', ok: '隐藏', done: '已隐藏公共界面企鹅', sec: [
+      { t: '显示范围', html: '结算、地图选择、续关和游戏结束共用这只企鹅，隐藏后这些界面会一起生效。打歌时的设置不变。' } ] },
+    'common-avatar-on': { title: '还原结算、地图等界面的企鹅', ok: '还原', done: '已还原公共界面企鹅', sec: [
+      { t: '显示范围', html: '结算、地图选择、续关和游戏结束时重新显示原版企鹅。打歌时的设置不变。' } ] },
+    'avatar-on': { title: '还原打歌企鹅', ok: '还原', done: '已还原打歌企鹅', sec: [
+      { t: '显示范围', html: '下次启动游戏时，左下角将重新显示原版企鹅、底座和特效。' } ] },
     'notes-off': { title: '关闭音符特效（ExTap 粒子）', ok: '关掉', done: '已关闭音符特效', sec: [
         { t: '会做什么', html: '把 <code>data\\acroarts</code> 里 9 个 ExTap 粒子文件换成空白占位（原文件先存进 <code>acroarts\\DISABLED</code>），并把 <code>data\\uvc</code> 里 8 个特效文件移到 <code>uvc\\DISABLED</code>。' },
         { t: '影响', html: 'ExTap 等打击粒子不再显示，可降低 GPU 峰值、减少掉帧；之后随时可以在这里点「还原」。<b>重启游戏后生效。</b>' } ] },
@@ -5395,8 +5567,7 @@
         { t: '会做什么', html: '把各处 <code>DISABLED\\stage</code> 搬回 <code>stage</code> 原位（data\\A000 与 bin\\option\\A*）。' },
         { t: '影响', html: '背景动画恢复显示，GPU 负载会回到精简前。<b>重启游戏后生效。</b>' } ] }
   };
-  function wireFxActions() {
-    var box = document.getElementById('fxCard');
+  function wireFxActions(box) {
     if (!box || box.getAttribute('data-wired')) return;
     box.setAttribute('data-wired', '1');
     box.addEventListener('click', function (e) {
@@ -5409,8 +5580,8 @@
         if (!go) return;
         postJson('/api/fx', { action: act }).then(function (r) {
           if (r && r.ok) { toastMessage(cf.done + ' · 重启游戏后生效'); paintFxInfo(r); }
-          else toastMessage('操作失败：' + ((r && r.error) || '未知'));
-        });
+          else { toastMessage('操作失败：' + ((r && r.error) || '未知')); loadFxInfo(); }
+        }).catch(function () { toastMessage('无法连接启动器，请重试'); loadFxInfo(); });
       });
     });
   }
