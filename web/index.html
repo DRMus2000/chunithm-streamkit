@@ -2488,6 +2488,7 @@ html.nocomboline #combo, html.nocomboline #maxcombo { visibility: hidden; }
   </div>
   <div id="tip"></div>
 
+<script src="runtime_state.js"></script>
 <script>
 (function () {
   'use strict';
@@ -4615,19 +4616,35 @@ if (/[?&]noqdiff=1/.test(location.search)) document.documentElement.classList.ad
   var FLOW_COLORS = {menu:'#5aa9ff',play:'#3ddc97',result:'#ffb454',event:'#c98cff',idle:'#8b93a7'};
   var flowPillEl = document.getElementById('flowPill');
   var flowSeenSince = null, flowSeenAt = 0;   // 本地记：这次 since 是什么时候第一次看到的
-  function applyFlow(f, nowTs) {
+  function applyFlow(f, nowTs, runtime) {
     if (!flowPillEl) return;
-    var ok = !!(f && f.ok) && !location.search.match(/[?&]flow=0/);
-    if (!ok) { flowPillEl.classList.add('hidden'); return; }
-    var idx = (f.index | 0);
-    var group = f.group || 'event';
+    var disabled = !!location.search.match(/[?&]flow=0/);
+    var fromFlow = !!(runtime && runtime.source === 'flow' && f && f.ok);
+    var estimated = !!(runtime && runtime.estimated && (runtime.playing || runtime.result));
+    if (disabled || (!fromFlow && !estimated)) {
+      flowPillEl.classList.add('hidden');
+      flowSeenSince = null;
+      return;
+    }
+    var idx = fromFlow ? (f.index | 0) : (runtime.result ? 12 : 11);
+    var group = fromFlow ? (f.group || 'event') : (runtime.group || (runtime.result ? 'result' : 'play'));
     var color = FLOW_COLORS[group] || FLOW_COLORS.event;
     flowPillEl.classList.remove('hidden');
     flowPillEl.style.color = color;
     flowPillEl.querySelector('.fpdot').style.background = color;
-    flowPillEl.querySelector('.fpname').textContent = FLOW_NAMES[idx] || ('未知(' + idx + ')');
-    flowPillEl.querySelector('.fptag').textContent = FLOW_TAGS[group] || '—';
+    flowPillEl.querySelector('.fpname').textContent = fromFlow
+      ? (FLOW_NAMES[idx] || ('未知(' + idx + ')'))
+      : (runtime.result ? '单曲结算' : '游玩中');
+    flowPillEl.querySelector('.fptag').textContent = fromFlow
+      ? (FLOW_TAGS[group] || '—') : 'EST';
     var el = flowPillEl.querySelector('.fptime');
+    if (!fromFlow) {
+      flowSeenSince = null;
+      el.textContent = '';
+      flowPillEl.title = '流程对象暂不可用，按谱面活动与判定数据估算';
+      return;
+    }
+    flowPillEl.title = '';
     // f.since 是插件的 GetTickCount（开机毫秒），nowTs 是 Date.now()（纪元毫秒）——
     // 两者时钟基准不同，直接相减会得到 17 亿秒这种鬼数字。这里改成"本地观察到这一次 since
     // 的时刻"来算经过了多少秒；换场景时 since 变了就重新计时。
@@ -4638,6 +4655,7 @@ if (/[?&]noqdiff=1/.test(location.search)) document.documentElement.classList.ad
   }
 
   var lastReq = null, lastPend = null;   // 真实 /state 里的点歌队列（demo 模式要复用，否则队列被 demo 帧清掉）
+  var gameRuntimeTracker = {};            // 流程丢失时的降级状态机（见 runtime_state.js）
 
   // 插件未生效提示：/state 的 hint 字段，三档文案由插件侧决定
   var lastPluginHint = null;
@@ -4655,13 +4673,13 @@ if (/[?&]noqdiff=1/.test(location.search)) document.documentElement.classList.ad
   // 队列里“正在打的那一条”：同一首歌的不同难度是两条独立点歌，必须按「曲目 id + 难度」匹配。
   // 开打 → 给那一条打 .playing（PLAYING 角标 + 呼吸描边）；打完（切歌 / 回选曲）→ 按 id 把它从队列删掉。
   var playTrack = { key: '', id: 0 };
-  function syncQueuePlaying(s) {
+  function syncQueuePlaying(s, runtime) {
     var items = (s && s.request && s.request.items) || [];
-    var g = (s && s.game) || {}, f = (s && s.flow) || {};
-    var flowIdx = f.ok ? (f.index | 0) : -1;
+    var g = (s && s.game) || {};
+    var rt = runtime || window.CskRuntime.derive({}, s, Date.now());
     var mid = g.music_id | 0;
     var diff = (typeof g.difficulty === 'number') ? g.difficulty : -1;
-    var live = mid > 0 && (f.ok ? flowIdx === 11 : !!g.in_game);   // 11 = 游玩中；12/13 已经是结算
+    var live = mid > 0 && rt.playing;   // 只在真实/估算的游玩态点亮；结算和残留真值都不算
     var key = live ? (mid + ':' + diff) : '';
     var i, it;
 
@@ -4689,9 +4707,10 @@ if (/[?&]noqdiff=1/.test(location.search)) document.documentElement.classList.ad
     applyPluginHint(s && s.hint);
     if (s && s.request) { lastReq = s.request; lastPend = s.pending; }
     if (!s || !s.game) return;
-    syncQueuePlaying(s);
+    var runtime = window.CskRuntime.derive(gameRuntimeTracker, s, Date.now());
+    syncQueuePlaying(s, runtime);
     var g = s.game, song = s.song || {};
-    applyFlow(s.flow, s.ts);
+    applyFlow(s.flow, s.ts, runtime);
     currentPlayDiff = (typeof g.difficulty === 'number') ? g.difficulty : -1;
     applyQueue(s.request, s.pending);
     applyMobileChat(s.chat);
@@ -4699,13 +4718,9 @@ if (/[?&]noqdiff=1/.test(location.search)) document.documentElement.classList.ad
   renderChatPanel(s.chat);
     var srOn = !!(s.request && s.request.enabled);
     srToggleEl.classList.toggle('on', srOn);
-    // 卡片状态跟「游玩流程对象」走：11=游玩中，12/13=结算（保留成绩卡）；其余=待机
-    var flowOk = !!(s.flow && s.flow.ok);
-    var flowIdx = flowOk ? (s.flow.index | 0) : -1;
-    // s.demo：① 叠层自己的假对局（一定带真 music_id） ② 启动器"离线演示数据"标记（music_id=0）
-    // 只认带真曲目的那种，否则插件没开时会被当成"对局中"，显示 Music #0 而不是 WAITING FOR SELECT
-    var inGame = (!!s.demo && (g.music_id | 0) > 0) ||
-      (flowOk ? (flowIdx === 11 || flowIdx === 12 || flowIdx === 13) : !!g.in_game);
+    // 统一运行态：flow.ok 优先；丢失时按谱面活动/判定计数推断，绝不直接信粘性的 in_game。
+    // s.demo 带真 music_id 时由 runtime_state.js 判为演示游玩；music_id=0 的离线演示仍待机。
+    var inGame = runtime.inGame;
     // 播放中：选中难度块的边框渐变色开始流动
     var stackEl = document.getElementById('stack');
     if (stackEl) stackEl.classList.toggle('in-game', !!inGame);

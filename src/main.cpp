@@ -224,7 +224,7 @@ static void WorkerThread() {
     App& app = App::Get();
     // 版本号带构建时间戳（build_zig.cmd 每次生成 build_stamp.h）：
     // 装完到底跑的是哪一次编译，看界面「插件版本」或日志 plugin build 就知道
-    app.version = std::string("0.4.10");
+    app.version = std::string("0.4.11");
     L().Info("plugin build: %s", app.version.c_str());
     std::string dllDir = DllDir();
     BootTrace(("dllDir=" + dllDir).c_str());
@@ -767,8 +767,8 @@ static void WorkerThread() {
             profile.Sample(local);
             liveMascot.update(local);
             if (flow) {
-                // 对局中流程对象不存在：停止扫描，只做读取
-                flow->SetPaused(local.in_game);
+                // 只有实际谱面活动才停扫；in_game 在结算后仍可能保留，不能拿它暂停。
+                flow->SetPaused(FlowShouldPause(local));
                 flow->Sample(local);
             }
             local.profile_name = profileName;
@@ -945,7 +945,7 @@ extern "C" __declspec(dllexport) void InitializeASI() {
 }
 
 extern "C" __declspec(dllexport) const char* GetCSKVersion() {
-    return "chunithm-streamkit 0.4.10";
+    return "chunithm-streamkit 0.4.11";
 }
 
 BOOL APIENTRY DllMain(HMODULE h, DWORD reason, LPVOID) {

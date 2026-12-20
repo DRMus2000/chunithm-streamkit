@@ -1717,6 +1717,7 @@ namespace StreamKit.Launcher
             TrackRun();
             // 进程扫描一次就够，别在对象里反复 GetProcessesByName
             bool running = Paths.GameRunning;
+            NotifyGameRunning(running);
             long lastStart, lastEnd, lastReady;
             long.TryParse(Paths.StateGet("last_run_start"), out lastStart);
             long.TryParse(Paths.StateGet("last_run_end"), out lastEnd);
@@ -1763,7 +1764,8 @@ namespace StreamKit.Launcher
             };
 
             var health = ProbePlugin();
-            if (health != null)
+            FillPluginReadiness(obj, running, health);
+            if (health != null && running)
             {
                 obj["plugin_up"] = true;
                 // health 是 4 秒缓存里的同一个节点，直接塞进新对象会抛
@@ -1771,7 +1773,7 @@ namespace StreamKit.Launcher
                 obj["health"] = CloneNode(health);
             }
             // 版本对账：插件活着才有 plugin_version；和发布包里的 VERSION 不一致时前端出红条
-            var pv = health != null ? health["version"]?.ToString() : null;
+            var pv = health != null && running ? health["version"]?.ToString() : null;
             var pe = PluginExpectedVersion();
             obj["plugin_version"] = pv;
             obj["plugin_expected"] = pe;
@@ -5650,6 +5652,68 @@ namespace StreamKit.Launcher
         private static long _pluginProbeDownUntil;
         private static int _pluginProbeBackoff = 2000;
         private static readonly object PluginProbeLock = new object();
+        private const long PluginStartupGraceMs = 20000;
+        private static bool _pluginRunActive;
+        private static long _pluginNotifiedRunStart;
+
+        // 每次 chusanApp 起来/退出都清掉上一轮的失败缓存与退避。
+        // 否则上一轮结尾退到 30s 后，新一局明明插件已经应答了，面板还会继续显示「未运行」。
+        private static void NotifyGameRunning(bool running)
+        {
+            lock (PluginProbeLock)
+            {
+                if (running == _pluginRunActive) return;
+                _pluginRunActive = running;
+                _pluginProbeAt = long.MinValue;
+                _pluginProbe = null;
+                _pluginProbeDownUntil = 0;
+                _pluginProbeBackoff = 2000;
+                _pluginNotifiedRunStart = running ? Environment.TickCount64 : 0;
+            }
+        }
+
+        // 插件运行态的唯一口径：先看游戏进程，再决定是等待加载期还是已经确定没加载。
+        // 只看 /health 会让「启动中」「缺 ASI」「缺 loader」「插件没应答」全挤成一个空值。
+        private static void FillPluginReadiness(JsonObject obj, bool running, JsonObject health)
+        {
+            bool up = running && health != null;
+            obj["plugin_up"] = up;
+            long elapsed = running ? Math.Max(0, Environment.TickCount64 - Volatile.Read(ref _pluginNotifiedRunStart)) : 0;
+            obj["plugin_grace_ms"] = PluginStartupGraceMs;
+            obj["plugin_elapsed_ms"] = elapsed;
+
+            string bin = Paths.GameBinExists ? Paths.GameBin : "";
+            bool asi = !string.IsNullOrEmpty(bin) && File.Exists(System.IO.Path.Combine(bin, "chunithm_streamkit.asi"));
+            bool loader = !string.IsNullOrEmpty(bin) &&
+                (File.Exists(System.IO.Path.Combine(bin, "chusanhook.dll")) || File.Exists(System.IO.Path.Combine(bin, "segatools.ini")));
+            string state, reason, message;
+            if (up) { state = "ready"; reason = "ready"; message = "插件已应答"; }
+            else if (!running) { state = "idle"; reason = "idle"; message = "游戏未运行"; }
+            else if (!asi)
+            {
+                state = "not_loaded"; reason = "asi_missing";
+                message = "游戏正在运行，但游戏目录里没有 chunithm_streamkit.asi。请到「插件设置」重新安装插件。";
+            }
+            else if (!loader)
+            {
+                state = "not_loaded"; reason = "loader_not_detected";
+                message = "游戏正在运行，但游戏目录里未检测到 chusanhook.dll 或 segatools.ini，可能缺少 ASI loader。请检查加载器是否安装，或到「插件设置」重新安装插件。";
+            }
+            else if (elapsed < PluginStartupGraceMs)
+            {
+                state = "starting"; reason = "starting";
+                long wait = Math.Max(0, PluginStartupGraceMs - elapsed);
+                message = "游戏已启动，正在等待插件加载（已 " + (elapsed / 1000.0).ToString("0.0") + " 秒，最多再等 " + ((wait + 999) / 1000) + " 秒）…";
+            }
+            else
+            {
+                state = "not_loaded"; reason = "no_response";
+                message = "游戏已经运行 " + (elapsed / 1000) + " 秒，插件仍不应答（127.0.0.1:8770）。可能 ASI loader 没加载 chunithm_streamkit.asi，或插件崩溃/版本不匹配。请到「插件设置」看体检结果。";
+            }
+            obj["plugin_state"] = state;
+            obj["plugin_reason"] = reason;
+            obj["plugin_message"] = message;
+        }
 
         // 发布包自带的插件版本：pack.cmd 把 src/main.cpp 的 app.version 写进 plugin\VERSION。
         // 只用来对账，读一次就缓存。

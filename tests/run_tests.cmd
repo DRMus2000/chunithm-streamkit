@@ -33,6 +33,15 @@ call :zigbuild tests\bin\songdb_test.exe tests\songdb_test.cpp || exit /b 1
 tests\bin\songdb_test.exe || exit /b 1
 
 echo.
+echo == flow_test ==
+call :zigbuild tests\bin\flow_test.exe tests\flow_test.cpp || exit /b 1
+tests\bin\flow_test.exe || exit /b 1
+
+echo.
+echo == runtime_state_test ==
+node tests\runtime_state_test.js || exit /b 1
+
+echo.
 echo == queue_test ==
 call :zigbuild tests\bin\queue_test.exe tests\queue_test.cpp src\app.cpp src\hook.cpp tests\stub_account.cpp || exit /b 1
 tests\bin\queue_test.exe || exit /b 1

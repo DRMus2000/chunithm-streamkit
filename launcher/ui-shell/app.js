@@ -454,6 +454,57 @@
     try { if (q && q.contentWindow) q.contentWindow.location.reload(); } catch (e) {}
   }
 
+  // 插件运行态告警：游戏已经起来了、8770 却没人应答时，不能只把状态栏写成「—」。
+  // 区分「20 秒加载宽限期」和「确定没加载」，后者用仪表盘顶部的红色告警条并给出 blocker。
+  var lastPluginAlertKey = '';
+  function ensurePluginAlert() {
+    var host = document.querySelector('#pg-home .hhead');
+    if (!host) return null;
+    var box = document.getElementById('cskPluginAlert');
+    if (box) return box;
+    box = document.createElement('div');
+    box.id = 'cskPluginAlert';
+    box.className = 'csk-plugin-alert';
+    box.hidden = true;
+    box.setAttribute('role', 'alert');
+    box.innerHTML = '<div class="csk-plugin-alert-tx"><b></b><span></span></div>' +
+      '<button type="button">打开插件设置</button>';
+    box.querySelector('button').onclick = function () {
+      if (typeof gotoPage === 'function') gotoPage(6);
+    };
+    host.parentNode.insertBefore(box, host.nextSibling);
+    return box;
+  }
+  function paintPluginAlert(d, running) {
+    var box = ensurePluginAlert();
+    if (!box) return;
+    var state = (d && d.plugin_state) || (d && d.plugin_up ? 'ready' : (running ? 'not_loaded' : 'idle'));
+    if (!running || state === 'ready' || state === 'idle') {
+      box.hidden = true;
+      var homeIdle = document.getElementById('pg-home');
+      if (homeIdle) homeIdle.classList.remove('has-plugin-alert');
+      lastPluginAlertKey = '';
+      return;
+    }
+    var critical = state === 'not_loaded';
+    var title = critical ? '⛔ 游戏正在运行，但插件没有加载！' : '游戏已启动，正在等待插件加载…';
+    var detail = d.plugin_message || (critical
+      ? '8770 端口没有应答；请检查 ASI loader 与插件安装。'
+      : '加载完成前请稍候，不要重复启动游戏。');
+    var key = state + '|' + (d.plugin_reason || '') + '|' + detail;
+    box.className = 'csk-plugin-alert ' + (critical ? 'is-bad' : 'is-wait');
+    box.hidden = false;
+    var homeShown = document.getElementById('pg-home');
+    if (homeShown) homeShown.classList.add('has-plugin-alert');
+    box.querySelector('b').textContent = title;
+    box.querySelector('span').textContent = detail;
+    // 只有文案变化才写，避免每 2 秒轮询重复触发读屏播报。
+    if (key !== lastPluginAlertKey) {
+      lastPluginAlertKey = key;
+      try { post({ cmd: 'log', msg: 'plugin readiness: ' + key }); } catch (e) {}
+    }
+  }
+
   function poll() {
     getJson('/api/status').then(function (d) {
       if (!d) return;
@@ -516,6 +567,16 @@
         launchState.dur.textContent = fmtDur(Math.floor((Date.now() - launchState.startedAt) / 1000));
       }
       paintRuntime(d);
+      paintPluginAlert(d, running);
+      if (running && d.plugin_state === 'not_loaded') {
+        var cfgDown = document.getElementById('cfgText');
+        if (cfgDown) cfgDown.textContent = '插件没有加载 · 游戏正在运行但没有应答';
+        var cfgLineDown = document.getElementById('cfgLine');
+        if (cfgLineDown) cfgLineDown.classList.add('is-bad');
+      } else {
+        var cfgLineOk = document.getElementById('cfgLine');
+        if (cfgLineOk) cfgLineOk.classList.remove('is-bad');
+      }
 
       // 「点歌板」/「点歌队列」两个开关联动：以 /api/status 的 queue_enabled 为准
       if (typeof d.queue_enabled === 'boolean' && d.queue_enabled !== lastQueueEnabled) {

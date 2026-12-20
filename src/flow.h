@@ -11,8 +11,11 @@
 #pragma once
 #include <windows.h>
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <cstring>
+#include <mutex>
 #include <thread>
 #include <vector>
 #include "log.h"
@@ -75,6 +78,29 @@ inline uintptr_t ScanFlowObject(uintptr_t vptr) {
     return 0;
 }
 
+// 只有真正的谱面活动才允许暂停扫描。Snapshot::in_game 为了显示兼容是粘性的
+// （结算后分数/判定计数仍可能保留），不能单独拿它决定暂停，否则流程对象一失效
+// 就再也等不到重扫。
+inline bool FlowShouldPause(const Snapshot& snap) {
+    return snap.in_game && snap.chart_active;
+}
+
+// 暂停是一份有上限的租约：即便 chart_active 本身卡在 true，也会周期性醒来重试，
+// 不会永远失联。扫描失败后的退避也在这里统一计算。
+constexpr uint32_t kFlowRetryMinMs = 500;
+constexpr uint32_t kFlowRetryMaxMs = 30000;
+constexpr uint32_t kFlowPausedLeaseMs = 15000;
+
+inline bool FlowScanDue(bool hasObj, bool paused, uint32_t pausedElapsedMs) {
+    return !hasObj && (!paused || pausedElapsedMs >= kFlowPausedLeaseMs);
+}
+
+inline uint32_t FlowNextRetryMs(uint32_t previousMs) {
+    if (previousMs < kFlowRetryMinMs) return kFlowRetryMinMs;
+    uint32_t next = previousMs * 2;
+    return next > kFlowRetryMaxMs ? kFlowRetryMaxMs : next;
+}
+
 class FlowWatcher {
 public:
     ~FlowWatcher() { Stop(); }
@@ -82,14 +108,32 @@ public:
     void Start(uintptr_t vptr) {
         vptr_ = vptr;
         stop_ = false;
+        immediate_ = false;
+        obj_ = 0;
+        backoff_ = kFlowRetryMinMs;
         th_ = std::thread([this] { Loop(); });
-        th_.detach();
     }
 
-    void Stop() { stop_ = true; }
+    void Stop() {
+        stop_ = true;
+        immediate_ = true;
+        cv_.notify_all();
+        if (th_.joinable() && th_.get_id() != std::this_thread::get_id()) th_.join();
+    }
 
-    // 对局中流程对象不存在，暂停扫描（避免白白吃内存带宽）
-    void SetPaused(bool p) { paused_ = p; }
+    // 仅在实际谱面进行中暂停（避免白白吃内存带宽）。由 paused -> running
+    // 时立刻唤醒并清零退避，不等上一轮 Sleep(30s) 走完。
+    void SetPaused(bool p) {
+        bool old = paused_.exchange(p, std::memory_order_acq_rel);
+        if (old == p) return;
+        if (p) {
+            pausedSince_.store(now_ms(), std::memory_order_relaxed);
+        } else {
+            backoff_.store(kFlowRetryMinMs, std::memory_order_relaxed);
+            immediate_.store(true, std::memory_order_release);
+        }
+        cv_.notify_all();
+    }
 
     // 每次采样调用：只读 4 字节，开销可忽略
     void Sample(Snapshot& snap) {
@@ -107,14 +151,14 @@ public:
             uint32_t vptr = 0, count = 0;
             if (!SafeReadT(obj, vptr) || vptr != (uint32_t)vptr_ ||
                 !SafeReadT(obj + 0x18, count) || count != kFlowStateCount) {
-                obj_ = 0;
+                Invalidate();
                 snap.flow_ok = false;
                 snap.flow_index = -1;
                 return;
             }
         }
         if (!SafeReadT(obj + 0x10, state) || state > 16) {
-            obj_ = 0;
+            Invalidate();
             snap.flow_ok = false;
             snap.flow_index = -1;
             return;
@@ -129,37 +173,78 @@ public:
     }
 
 private:
+    void Invalidate() {
+        obj_.store(0, std::memory_order_release);
+        last_ = -1;
+        backoff_.store(kFlowRetryMinMs, std::memory_order_relaxed);
+        immediate_.store(true, std::memory_order_release);
+        cv_.notify_all();
+    }
+
     void Loop() {
         // 扫描要力争在切场景的几百毫秒内跑完，空闲优先级会被饿死
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+        std::unique_lock<std::mutex> lk(waitMx_);
+        uint32_t nextScanAt = 0;
         while (!stop_) {
-            if (!obj_ && vptr_ && !paused_) {
+            if (immediate_.exchange(false, std::memory_order_acq_rel)) nextScanAt = 0;
+            uintptr_t obj = obj_.load(std::memory_order_acquire);
+            bool paused = paused_.load(std::memory_order_acquire);
+            uint32_t now = now_ms();
+            uint32_t pausedElapsed = now - pausedSince_.load(std::memory_order_relaxed);
+            bool due = FlowScanDue(obj == 0, paused && vptr_ != 0, pausedElapsed);
+            if (vptr_ && due && (int32_t)(now - nextScanAt) >= 0) {
+                lk.unlock();
                 uint32_t t0 = GetTickCount();
                 uintptr_t o = ScanFlowObject(vptr_);
                 uint32_t dt = GetTickCount() - t0;
+                lk.lock();
                 if (o) {
-                    obj_ = o;
-                    backoff_ = 500;
+                    obj_.store(o, std::memory_order_release);
+                    backoff_.store(kFlowRetryMinMs, std::memory_order_relaxed);
                     L().Info("flow: object %p (scan %ums)", (void*)o, dt);
                 } else {
-                    backoff_ = (backoff_ >= 30000) ? 30000 : backoff_ * 2;
-                    L().Debug("flow: not found (scan %ums), next try in %ums", dt, backoff_);
+                    uint32_t nextRetry = FlowNextRetryMs(backoff_.load(std::memory_order_relaxed));
+                    backoff_.store(nextRetry, std::memory_order_relaxed);
+                    // 暂停租约内的试探失败：重新计时，下一次仍先等完整租约。
+                    if (paused) pausedSince_.store(now_ms(), std::memory_order_relaxed);
+                    L().Debug("flow: not found (scan %ums), next try in %ums", dt, nextRetry);
                 }
-            } else {
-                backoff_ = 500;
+                nextScanAt = now_ms() + backoff_.load(std::memory_order_relaxed);
+                continue;
             }
-            Sleep(backoff_);
+            // 睡到下次重试；运行态不受暂停租约限制，最长睡 1 秒以便及时响应唤醒。
+            uint32_t sleepMs = 1000;
+            if (vptr_ && obj == 0) {
+                now = now_ms();
+                if (!paused) {
+                    int32_t remain = (int32_t)(nextScanAt - now);
+                    sleepMs = remain > 0 ? ((uint32_t)remain < 1000 ? (uint32_t)remain : 1000) : 1;
+                } else {
+                    pausedElapsed = now - pausedSince_.load(std::memory_order_relaxed);
+                    if (pausedElapsed < kFlowPausedLeaseMs) {
+                        uint32_t remain = kFlowPausedLeaseMs - pausedElapsed;
+                        sleepMs = remain < 1000 ? remain : 1000;
+                    }
+                }
+            }
+            cv_.wait_for(lk, std::chrono::milliseconds(sleepMs),
+                         [this] { return stop_.load() || immediate_.load(); });
         }
     }
 
     uintptr_t vptr_ = 0;
     std::atomic<uintptr_t> obj_{0};
     std::atomic<bool> stop_{false};
+    std::atomic<bool> immediate_{false};
     int last_ = -1;
     uint32_t since_ = 0;
     std::thread th_;
+    std::mutex waitMx_;
+    std::condition_variable cv_;
     std::atomic<bool> paused_{false};
-    uint32_t backoff_ = 500;
+    std::atomic<uint32_t> pausedSince_{0};
+    std::atomic<uint32_t> backoff_{kFlowRetryMinMs};
     uint32_t tick_ = 0;
 };
 
